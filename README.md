@@ -4,8 +4,8 @@ The computer side of [Ender](https://ender.luisg.xyz): it receives the photos an
 Ender iPhone app over Wi‑Fi (or Tailscale) and keeps them in a folder on your Mac, Windows or Linux
 computer. No cloud, no account. Download it from https://ender.luisg.xyz.
 
-- **`desktop/`** — Ender Backup, the desktop app (Tauri): a window with the settings page and a
-  tray/menu-bar icon. It bundles the server below. See [desktop/README.md](desktop/README.md).
+- **`desktop/`** — Ender Backup, the desktop app (Rust, GPUI): a window with its status and settings,
+  and a tray/menu-bar icon. It bundles the server below. See [desktop/README.md](desktop/README.md).
 - **`server/`** — the engine, a Go CLI (`photo-backup`). Starts an HTTP server announced over
   Bonjour, with a local settings page; stores files in `<dest>` (optionally one subfolder per
   phone) and keeps a SQLite index (`<dest>/.photo-backup/index.db`) of everything received. It

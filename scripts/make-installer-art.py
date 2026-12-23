@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 BG, INK, MUTED, DOT, WHITE = "#FAF3E5", "#362A23", "#827563", "#C94B3C", "#FFFFFF"
 ICON = Image.open("desktop/app-icon.png").convert("RGB")
-OUT = "desktop/src-tauri/installer/"
+OUT = "desktop/installer/"
 K = 4  # drawn this many times larger, then scaled down for smooth edges
 
 # The logo's outlines (viewBox 0 -18 326 89); the second subpath of "e" and "d" is a hole.
