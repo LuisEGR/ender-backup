@@ -120,6 +120,56 @@ jobs:
           done
           ls -l installers
 
+      # Each installer over the 0.1 one of its kind: a single installed app, which starts and
+      # brings its server up.
+      - name: Try the Windows installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download v0.1.0 --dir old --pattern '*.exe' --pattern '*.msi'
+          function Install($file) {
+            Write-Host "Installing $file"
+            $p = if ($file.Extension -eq '.msi') { Start-Process msiexec "/i `"$file`" /qn" -Wait -PassThru }
+                 else { Start-Process $file /S -Wait -PassThru }
+            if ($p.ExitCode -ne 0) { throw "$($file.Name) ended with $($p.ExitCode)" }
+          }
+          function Installed {
+            Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,
+              HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,
+              HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue |
+              Where-Object DisplayName -eq 'Ender Backup'
+          }
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(.+)"').Groups[1].Value
+          foreach ($kind in 'exe', 'msi') {
+            Install (Get-Item old/*.$kind)
+            Install (Get-Item installers/*.$kind)
+            $apps = @(Installed)
+            $apps | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString | Out-String | Write-Host
+            if ($apps.Count -ne 1 -or $apps[0].DisplayVersion -ne $version) { throw "expected one Ender Backup, $version" }
+
+            $exe = Join-Path $apps[0].InstallLocation.Trim('"') ender.exe
+            $app = Start-Process $exe -PassThru
+            $answered = $false
+            foreach ($i in 1..30) {
+              Start-Sleep 1
+              if ($app.HasExited) { throw "ender.exe ended with $($app.ExitCode)" }
+              try { $answered = (Invoke-WebRequest http://localhost:8765/ -TimeoutSec 2).StatusCode -eq 200 } catch {}
+              if ($answered -and $i -ge 5) { break }
+            }
+            if (-not $answered) { throw 'the server did not answer' }
+            $app.Refresh()
+            Write-Host "Window: '$($app.MainWindowTitle)'"
+            if ($app.MainWindowTitle -ne 'Ender Backup') { throw 'no window' }
+
+            Stop-Process $app
+            Start-Sleep 3
+            if (Get-Process photo-backup -ErrorAction SilentlyContinue) { throw 'the server outlived the app' }
+            if ($kind -eq 'exe') { Start-Process (Join-Path (Split-Path $exe) uninstall.exe) /S -Wait; Start-Sleep 5 }
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: ender-backup-${{ matrix.name }}
