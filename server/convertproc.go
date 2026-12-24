@@ -12,12 +12,12 @@ import (
 )
 
 // Photos are converted in a helper process (this same program, started with
-// PHOTO_BACKUP_CONVERT_WORKER=1), not in the server: the encoder runs as WebAssembly code
+// ENDER_BACKUP_CONVERT_WORKER=1), not in the server: the encoder runs as WebAssembly code
 // that Go can't interrupt, so while it ran in the server, garbage collection had to wait
 // for it and every request stalled for seconds. The helper runs at low priority and
 // converts one photo per goroutine; the server stays at normal priority and responsive.
 
-const convertWorkerEnv = "PHOTO_BACKUP_CONVERT_WORKER"
+const convertWorkerEnv = "ENDER_BACKUP_CONVERT_WORKER"
 
 type convertJob struct {
 	ID      int64  `json:"id"`

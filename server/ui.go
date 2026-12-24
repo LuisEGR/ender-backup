@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,6 +23,11 @@ import (
 
 //go:embed ui.html
 var uiHTML []byte
+
+// The pairing request as the desktop app shows it, in a window of its own.
+//
+//go:embed pairdialog.html
+var pairDialogHTML []byte
 
 // uiBuild identifies this page's contents: an open page reloads itself when the server it
 // talks to (restarted with a new build) serves a different one.
@@ -34,7 +40,7 @@ func localOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
 		if !isLoopbackHost(host) || !isLoopbackHost(hostOnly(r.Host)) {
-			http.Error(w, "The settings page is only available on the computer running photo-backup.", http.StatusForbidden)
+			http.Error(w, "The settings page is only available on the computer running ender-backup.", http.StatusForbidden)
 			return
 		}
 		if r.Method != http.MethodGet {
@@ -89,13 +95,20 @@ func (s *Server) uiHandler() http.Handler {
 		writeJSON(w, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("POST /ui/rescan", func(w http.ResponseWriter, r *http.Request) {
-		d, release := s.use()
-		d.StartIndexing(&s.events)
-		release()
+		for _, d := range s.destinations() {
+			d.StartIndexing(&s.events)
+		}
 		writeJSON(w, map[string]any{"ok": true})
 	})
+	mux.HandleFunc("POST /ui/device-folder", s.handleDeviceFolder)
 	mux.HandleFunc("POST /ui/restore-originals", s.handleRestoreOriginals)
 	mux.HandleFunc("POST /ui/language", s.handleLanguage)
+	mux.HandleFunc("GET /ui/pair-dialog", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(pairDialogHTML)
+	})
+	mux.HandleFunc("GET /ui/pair/pending", s.handlePendingPairs)
 	mux.HandleFunc("POST /ui/pair/approve", s.handleDecidePair(true))
 	mux.HandleFunc("POST /ui/pair/deny", s.handleDecidePair(false))
 	return mux
@@ -109,42 +122,111 @@ func (s *Server) pairURL() string {
 
 func (s *Server) handleUIState(w http.ResponseWriter, r *http.Request) {
 	d, release := s.use()
-	stats, err := d.store.Stats()
 	root := d.root
 	indexing, indexed := d.Indexing()
 	favorites, _ := d.store.FavoriteCount()
-	conversion, _ := d.store.conversionStats(s.compressSettings().kinds())
-	conversion.Current = d.converting()
-	conversion.Progress = d.compressionProgress(s.compressSettings().kinds())
 	drive := d.Drive()
 	folderBytes, _ := d.FolderBytes()
-	library := s.library.get(d)
-	wanted, wantedBytes := d.store.originalsWanted()
-	recent, _ := d.store.RecentFiles(8)
 	release()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+
+	// Totals over every folder in use (phones may have their own, devicedest.go); the
+	// disk, drive and indexing details are the default folder's.
+	photos, videos := s.compressSettings().kinds()
+	var (
+		conversion          ConversionStats
+		library             LibrarySummary
+		wanted, wantedBytes int64
+		recent              []RecentFile
+		stats               []DeviceStats
+		holdings            = map[string]Holdings{}
+		statsErr            error
+	)
+	for i, d := range s.destinations() {
+		c, _ := d.store.conversionStats(photos, videos)
+		if i == 0 {
+			conversion = c
+			conversion.Current, conversion.Progress = d.converting(), d.compressionProgress(photos, videos)
+		} else {
+			conversion = conversion.add(c)
+			if conversion.Progress == nil {
+				conversion.Current, conversion.Progress = d.converting(), d.compressionProgress(photos, videos)
+			}
+		}
+		library = library.add(s.library.get(d))
+		n, b := d.store.originalsWanted()
+		wanted, wantedBytes = wanted+n, wantedBytes+b
+		rf, _ := d.store.RecentFiles(8)
+		recent = append(recent, rf...)
+		st, err := d.store.Stats()
+		if err != nil {
+			statsErr = err
+		}
+		for _, x := range st {
+			// Listed from the folder the phone saves to now (it may have backups elsewhere).
+			if cur, release := s.useDevice(x.ID); cur == d {
+				release()
+				stats = append(stats, x)
+				holdings[x.ID], _ = d.store.Holdings(x.ID)
+			} else {
+				release()
+			}
+		}
+	}
+	if statsErr != nil {
+		writeError(w, http.StatusInternalServerError, statsErr.Error())
 		return
 	}
+	sort.SliceStable(recent, func(i, j int) bool { return recent[i].At > recent[j].At })
+	if len(recent) > 8 {
+		recent = recent[:8]
+	}
+	// By name, so the list doesn't reshuffle as phones check in.
+	sort.SliceStable(stats, func(i, j int) bool {
+		a, b := strings.ToLower(stats[i].Name), strings.ToLower(stats[j].Name)
+		if a != b {
+			return a < b
+		}
+		return stats[i].ID < stats[j].ID
+	})
 	type device struct {
-		Name         string `json:"name"`
-		Folder       string `json:"folder"`
-		Assets       int64  `json:"assets"`
-		Files        int64  `json:"files"`
-		Size         string `json:"size"`
-		Bytes        int64  `json:"bytes"`
-		Deleted      int64  `json:"deleted"`
-		LastSeen     string `json:"last_seen"`
-		LastSeenUnix int64  `json:"last_seen_unix"`
-		LastBackup   int64  `json:"last_backup,omitempty"`
+		ID             string `json:"id"`
+		Name           string `json:"name"`
+		Folder         string `json:"folder"`
+		Dest           string `json:"dest"`                   // the folder it saves to
+		OwnDest        bool   `json:"own_dest"`               // its own, not the default
+		DestWarning    string `json:"dest_warning,omitempty"` // its folder's drive isn't connected
+		Assets         int64  `json:"assets"`
+		Files          int64  `json:"files"`
+		Size           string `json:"size"`
+		Bytes          int64  `json:"bytes"`
+		Deleted        int64  `json:"deleted"`
+		LastSeen       string `json:"last_seen"`
+		LastSeenUnix   int64  `json:"last_seen_unix"`
+		LastBackup     int64  `json:"last_backup,omitempty"`
+		Photos         int64  `json:"photos"` // backed up
+		Videos         int64  `json:"videos"`
+		CompPhotos     int64  `json:"compressed_photos"` // with a compressed copy
+		CompVideos     int64  `json:"compressed_videos"`
+		PhotoBytes     int64  `json:"photo_bytes"`
+		VideoBytes     int64  `json:"video_bytes"`
+		CompPhotoBytes int64  `json:"compressed_photo_bytes"`
+		CompVideoBytes int64  `json:"compressed_video_bytes"`
 		deviceStatus
 	}
 	devices := []device{}
 	now := time.Now()
 	for _, st := range stats {
-		devices = append(devices, device{st.Name, st.Folder, st.Assets, st.Files, humanBytes(st.Bytes), st.Bytes,
-			st.Deleted, st.LastSeen.Format("2006-01-02 15:04"), st.LastSeen.Unix(), st.LastBackup,
-			s.activity.status(st.ID, now)})
+		h := holdings[st.ID]
+		own, warning := s.deviceFolderSetting(st.ID)
+		dest := own
+		if dest == "" {
+			dest = root
+		}
+		devices = append(devices, device{st.ID, st.Name, st.Folder, dest, own != "", warning, st.Assets, st.Files,
+			humanBytes(st.Bytes), st.Bytes, st.Deleted, st.LastSeen.Format("2006-01-02 15:04"), st.LastSeen.Unix(),
+			st.LastBackup, h.Photos, h.Videos, h.CompressedPhotos, h.CompressedVideos,
+			h.PhotoBytes, h.VideoBytes, h.CompressedPhotoBytes, h.CompressedVideoBytes,
+			s.activity.status(st.ID, now).withSaved(st.Library)})
 	}
 	var diskTotal, diskFree uint64
 	if t, f, err := diskUsage(root); err == nil {
@@ -237,6 +319,19 @@ func (s *Server) handleUISettings(w http.ResponseWriter, r *http.Request) {
 	current := d.root
 	release()
 	preferred, _ := s.fallbackState()
+	configured := current
+	if preferred != "" {
+		configured = preferred
+	}
+	var pinned map[string]string
+	if !samePath(dest, current) && !samePath(dest, configured) {
+		// Phones with backups keep their folder; the new one is for new phones.
+		var err error
+		if pinned, err = s.pinBackedUpPhones(); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	if !samePath(dest, current) {
 		if err := s.SetDestination(dest); err != nil {
 			writeError(w, http.StatusBadRequest, "can't use that folder: "+err.Error())
@@ -257,6 +352,7 @@ func (s *Server) handleUISettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DeviceFolders != nil {
 		s.deviceFolders.Store(*req.DeviceFolders)
+		s.gatherAll()
 	}
 	if req.AlbumFolders != nil {
 		s.albumFolders.Store(*req.AlbumFolders)
@@ -264,6 +360,12 @@ func (s *Server) handleUISettings(w http.ResponseWriter, r *http.Request) {
 	compress := s.applyCompression(req.compressUpdate)
 	if err := s.updateConfig(func(c *Config) {
 		c.Dest = dest
+		for dev, root := range pinned {
+			if c.DeviceDests == nil {
+				c.DeviceDests = map[string]string{}
+			}
+			c.DeviceDests[dev] = root
+		}
 		if name != "" {
 			c.Name = name
 		}
@@ -296,9 +398,18 @@ func (s *Server) handleNewToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePickFolder(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Start string `json:"start"` // where the dialog opens (default: the default folder)
+	}
+	if r.ContentLength > 0 && !readJSON(w, r, &req) {
+		return
+	}
 	d, release := s.use()
 	start := d.root
 	release()
+	if req.Start != "" {
+		start = req.Start
+	}
 	path, err := pickFolder(start, s.language())
 	if errors.Is(err, errCancelled) {
 		writeJSON(w, map[string]any{"cancelled": true})

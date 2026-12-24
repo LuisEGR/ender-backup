@@ -35,9 +35,9 @@ fn is_video(name: &str) -> bool {
     matches!(extension.as_str(), "mov" | "mp4" | "m4v" | "3gp" | "avi" | "mkv")
 }
 
-/// Never backed up anything and isn't here now: folded into "N more".
+/// Never backed up anything, has said nothing and isn't here now: folded into "N more".
 fn is_quiet(d: &Device) -> bool {
-    d.assets == 0 && (d.state.is_empty() || d.state == "away")
+    d.assets == 0 && d.library_total == 0 && d.phone.is_none() && d.is_away()
 }
 
 impl MainView {
@@ -51,14 +51,7 @@ impl MainView {
             .gap(px(14.))
             .child(self.library(&s, one_column, p, cx))
             .child(self.phones(&s, p, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_stretch()
-                    .gap(px(14.))
-                    .child(self.space_saved(&s, p, cx).flex_basis(relative(0.42)))
-                    .child(self.recent(&s, p, cx).flex_basis(relative(0.58))),
-            );
+            .child(self.recent(&s, p, cx));
         let right = div()
             .min_w_0()
             .flex()
@@ -231,7 +224,7 @@ impl MainView {
         panel(p)
             .child(heading(l.t("Phones"), p))
             .children(empty)
-            .child(div().id("phones").max_h(px(260.)).overflow_y_scroll().children(rows))
+            .child(div().id("phones").max_h(px(640.)).overflow_y_scroll().children(rows))
             .children(more)
     }
 
@@ -240,6 +233,7 @@ impl MainView {
         let (l, locale) = (model.lang(), model.locale);
         let uploading = d.state == "uploading";
         let id = |what: &str| SharedString::from(format!("{what}-{i}"));
+        let size = |n: i64| locale.bytes(n as f64);
 
         let (mark, state, color) = match d.state.as_str() {
             "uploading" => (pulsing(id("busy"), 0.35, dot(p.accent)), l.t("Backing up"), p.accent),
@@ -249,7 +243,7 @@ impl MainView {
         let mut about = Vec::new();
         if uploading {
             about.push(l.tv("Receiving {name}", &[("name", &d.current)]));
-            let speed = model.speed(&d.name);
+            let speed = model.speed(&d.id);
             if speed > 0. {
                 about.push(format!("{}/s", locale.bytes(speed)));
             }
@@ -257,47 +251,92 @@ impl MainView {
                 about.push(l.tv("{n} this session", &[("n", &locale.num(d.session_items))]));
             }
         } else {
-            about.push(l.tv(
-                "{n} backed up · {size} · last backup {when}",
-                &[("n", &locale.num(d.assets)), ("size", &d.size), ("when", &locale.ago(d.last_backup))],
-            ));
+            about.push(l.tv("{size} on this computer", &[("size", &size(d.photo_bytes + d.video_bytes))]));
+            if d.last_backup > 0 {
+                about.push(l.tv("last backup {when}", &[("when", &locale.ago(d.last_backup))]));
+            }
             if d.deleted > 0 {
                 about.push(l.tv("{n} deleted on phone", &[("n", &locale.num(d.deleted))]));
             }
         }
 
-        let meter = div().flex_none().w(relative(0.34));
-        let meter = if d.library_total > 0 {
-            let left = d.library_total - d.library_done;
-            let share = d.library_done as f32 / d.library_total as f32;
-            let color = if left == 0 { p.ok } else { p.accent };
-            let text =
-                if left == 0 { l.t("All backed up") } else { l.tv("{n} left", &[("n", &locale.num(left))]) };
-            meter.child(bar(id("library"), 6., share, color, uploading, p)).child(
-                div()
-                    .mt(px(3.))
-                    .text_size(px(12.))
-                    .text_color(p.muted)
-                    .flex()
-                    .justify_between()
-                    .child(text)
-                    .child(format!("{}%", (100. * share).floor())),
-            )
-        } else {
-            meter.child(small(l.tv("{n} items", &[("n", &locale.num(d.assets))]), p).text_right())
-        };
+        let share = d.backed_up();
+        let title = share.map_or("—".into(), |s| format!("{}%", (100. * s).round()));
+        let subtitle = if share.is_some() { l.t("backed up") } else { l.t("not checked") };
+        let rim = if uploading { p.accent } else { p.jar_edge };
 
-        let tile = if uploading {
-            icon_tile(Icon::Up, 34., p.accent, p.tint)
-        } else {
-            icon_tile(Icon::Phone, 34., p.muted, p.fill)
+        // Counts with their size underneath; "—" when the phone hasn't said.
+        let phone = d.phone.as_ref();
+        let column = || div().flex().flex_col().items_end().flex_basis(relative(0.25)).min_w_0();
+        let cell = |n: Option<i64>, bytes: Option<i64>, strong: bool| {
+            column()
+                .child(
+                    div()
+                        .when(strong, |el| el.font_weight(FontWeight::SEMIBOLD))
+                        .child(n.map_or("—".into(), |n| locale.num(n))),
+                )
+                .children(bytes.map(|b| div().text_size(px(11.)).text_color(p.muted).child(size(b))))
         };
+        let line = || div().flex().gap(px(8.)).text_size(px(12.5)).line_height(px(17.));
+        let first = || div().flex_basis(relative(0.25)).min_w_0();
+        let head = |text: String| column().child(div().max_w_full().truncate().child(text));
+        let kind = |which: Icon, name: String, cells: [gpui::Div; 3]| {
+            line()
+                .py(px(3.))
+                .border_t_1()
+                .border_color(p.line)
+                .child(
+                    first()
+                        .flex()
+                        .gap(px(5.))
+                        .text_color(p.muted)
+                        .child(icon(which, 14., p.muted).mt(px(1.)))
+                        .child(name),
+                )
+                .children(cells)
+        };
+        let counts = div()
+            .child(
+                line()
+                    .pb(px(3.))
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .child(first())
+                    .child(head(l.t("On the phone")))
+                    .child(head(l.t("Backed up")))
+                    .child(head(l.t("Compressed"))),
+            )
+            .child(kind(
+                Icon::Photo,
+                l.t("Photos"),
+                [
+                    cell(phone.map(|m| m.photos), phone.and_then(|m| m.photo_bytes), false),
+                    cell(Some(d.photos), Some(d.photo_bytes), true),
+                    cell(Some(d.compressed_photos), Some(d.compressed_photo_bytes), false),
+                ],
+            ))
+            .child(kind(
+                Icon::Video,
+                l.t("Videos"),
+                [
+                    cell(phone.map(|m| m.videos), phone.and_then(|m| m.video_bytes), false),
+                    cell(Some(d.videos), Some(d.video_bytes), true),
+                    cell(Some(d.compressed_videos), Some(d.compressed_video_bytes), false),
+                ],
+            ));
+
         row(p, i == 0)
-            .child(tile)
+            .gap(px(18.))
+            .px(px(18.))
+            .py(px(16.))
+            .child(jar(share.unwrap_or(0.), title, subtitle, rim, p))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
                     .child(
                         div()
                             .flex()
@@ -309,7 +348,7 @@ impl MainView {
                                     .truncate()
                                     .text_size(px(13.5))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(if d.name.is_empty() { "iPhone".into() } else { d.name.clone() }),
+                                    .child(d.title().to_string()),
                             )
                             .child(
                                 div()
@@ -324,31 +363,10 @@ impl MainView {
                                     .child(state),
                             ),
                     )
+                    .child(counts)
                     .child(cut(id("about"), about.join(" · ")).text_size(px(12.)).text_color(p.muted)),
             )
-            .child(meter)
             .into_any_element()
-    }
-
-    fn space_saved(&self, s: &State, p: &Palette, cx: &Context<Self>) -> gpui::Div {
-        let model = self.model.read(cx);
-        let (l, locale) = (model.lang(), model.locale);
-        let c = &s.conversion;
-        let any = c.converted > 0;
-        let fraction =
-            if c.src_bytes > 0 { (c.saved_bytes as f32 / c.src_bytes as f32).clamp(0., 1.) } else { 0. };
-        let title = if any { format!("{}%", percent(c.saved_bytes, c.src_bytes)) } else { "—".into() };
-        let subtitle = if any { l.t("smaller") } else { l.t("no copies yet") };
-        let note = if any {
-            let (saved, total) = (locale.bytes(c.saved_bytes as f64), locale.bytes(c.src_bytes as f64));
-            l.tv("{saved} saved by smaller copies of {total}", &[("saved", &saved), ("total", &total)])
-        } else {
-            l.t("Turn on compression in Settings to keep smaller copies.")
-        };
-        panel(p)
-            .child(heading(l.t("Space saved"), p))
-            .child(div().mx_auto().mt(px(22.)).mb(px(14.)).child(jar(fraction, title, subtitle, cx)))
-            .child(small(note, p).text_center().mx(px(14.)).mb(px(14.)))
     }
 
     fn recent(&self, s: &State, p: &Palette, cx: &Context<Self>) -> gpui::Div {

@@ -178,9 +178,13 @@ pub struct TypicalSize {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Device {
+    pub id: String,
     pub name: String,
+    /// The folder it saves to: its own, or the default one.
+    pub dest: String,
+    pub own_dest: bool,
+    pub dest_warning: String,
     pub assets: i64,
-    pub size: String,
     pub deleted: i64,
     pub last_seen_unix: i64,
     pub last_backup: i64,
@@ -189,8 +193,62 @@ pub struct Device {
     pub current: String,
     pub session_items: i64,
     pub session_bytes: i64,
+    pub receiving_bytes: i64,
     pub library_done: i64,
     pub library_total: i64,
+    /// What this computer holds of the phone, whoever sent it.
+    pub photos: i64,
+    pub videos: i64,
+    pub photo_bytes: i64,
+    pub video_bytes: i64,
+    pub compressed_photos: i64,
+    pub compressed_videos: i64,
+    pub compressed_photo_bytes: i64,
+    pub compressed_video_bytes: i64,
+    /// What's on the phone, if its app says.
+    pub phone: Option<PhoneMedia>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PhoneMedia {
+    pub photos: i64,
+    pub videos: i64,
+    pub photo_bytes: Option<i64>,
+    pub video_bytes: Option<i64>,
+}
+
+impl Device {
+    pub fn title(&self) -> &str {
+        if self.name.is_empty() { "iPhone" } else { &self.name }
+    }
+
+    pub fn is_away(&self) -> bool {
+        self.state.is_empty() || self.state == "away"
+    }
+
+    /// How much of the phone's library is on this computer, 0 to 1 (None: the phone hasn't
+    /// said). By size, like the jar in the phone's app, so it rises with each file of a
+    /// backup in progress; by count for app versions that don't send sizes.
+    pub fn backed_up(&self) -> Option<f32> {
+        let phone = self.phone.clone().unwrap_or_default();
+        let bytes = phone.photo_bytes.unwrap_or(0) + phone.video_bytes.unwrap_or(0);
+        let (done, total) = if bytes > 0 {
+            (self.photo_bytes + self.video_bytes + self.receiving_bytes, bytes)
+        } else {
+            (self.library_done, self.library_total)
+        };
+        (total > 0).then(|| {
+            // Neither end is reached by rounding.
+            if done >= total {
+                1.
+            } else if done > 0 {
+                (done as f32 / total as f32).clamp(0.01, 0.99)
+            } else {
+                0.
+            }
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -206,6 +264,13 @@ pub struct LogEvent {
 pub struct PairRequest {
     pub id: String,
     pub device_name: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PendingPairs {
+    #[serde(deserialize_with = "or_default")]
+    pub requests: Vec<PairRequest>,
 }
 
 /// What the Save button sends to POST /ui/settings.
@@ -316,9 +381,22 @@ impl Client {
         self.post::<Value>(&format!("/ui/pair/{action}"), json!({ "id": id })).map(drop)
     }
 
+    /// The phones waiting for an answer. Asking also tells the server that this app shows
+    /// them, so it doesn't open a dialog of its own.
+    pub fn pending_pairs(&self) -> Result<Vec<PairRequest>> {
+        let request = self.agent.get(format!("{}/ui/pair/pending?desktop=1", self.base));
+        let answer = request.config().timeout_global(Some(Duration::from_secs(3))).build().call();
+        read::<PendingPairs>(answer).map(|p| p.requests)
+    }
+
+    /// Makes a phone save to a folder of its own, or to the default one (`dest` empty).
+    pub fn set_device_folder(&self, id: &str, dest: &str) -> Result<()> {
+        self.post::<Value>("/ui/device-folder", json!({ "id": id, "dest": dest })).map(drop)
+    }
+
     /// The server's own folder dialog, for desktops without a file chooser portal.
-    pub fn pick_folder(&self) -> Result<Option<String>> {
-        let picked: Value = self.post("/ui/pick-folder", json!({}))?;
+    pub fn pick_folder(&self, start: &str) -> Result<Option<String>> {
+        let picked: Value = self.post("/ui/pick-folder", json!({ "start": start }))?;
         Ok(picked["path"].as_str().map(String::from))
     }
 }
@@ -350,6 +428,19 @@ mod tests {
         assert_eq!(s.name, "PC");
         assert!(s.hosts.is_empty() && s.devices.is_empty());
         assert_eq!(s.conversion.progress.unwrap().items[0].percent, 0.0);
+    }
+
+    #[test]
+    fn share_backed_up() {
+        let device = |json: &str| serde_json::from_str::<Device>(json).unwrap();
+        assert_eq!(device("{}").backed_up(), None);
+        assert_eq!(device(r#"{"library_done":1,"library_total":4}"#).backed_up(), Some(0.25));
+        let by_size =
+            r#"{"library_done":4,"library_total":4,"video_bytes":999,"phone":{"video_bytes":1000}}"#;
+        assert_eq!(device(by_size).backed_up(), Some(0.99));
+        let done = r#"{"photo_bytes":900,"receiving_bytes":200,"phone":{"photo_bytes":1000}}"#;
+        assert_eq!(device(done).backed_up(), Some(1.));
+        assert_eq!(device(r#"{"phone":{"photo_bytes":1000}}"#).backed_up(), Some(0.));
     }
 
     #[test]

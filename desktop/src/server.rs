@@ -1,4 +1,4 @@
-//! Runs the photo-backup server (../server), installed next to this program.
+//! Runs the ender-backup server (../server), installed next to this program.
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
@@ -26,7 +26,13 @@ pub struct Server {
 
 impl Server {
     pub fn start(events: Sender<ServerEvent>) -> io::Result<Self> {
-        Self::run(Command::new(binary()).args(["serve", "-desktop"]), events)
+        let binary = binary();
+        #[cfg(windows)]
+        {
+            // Earlier versions called it this; upgrading leaves it there.
+            let _ = std::fs::remove_file(binary.with_file_name("photo-backup.exe"));
+        }
+        Self::run(Command::new(binary).args(["serve", "-desktop"]), events)
     }
 
     fn run(command: &mut Command, events: Sender<ServerEvent>) -> io::Result<Self> {
@@ -57,7 +63,7 @@ impl Server {
         thread::spawn(move || {
             let mut ready = false;
             each_line(stdout, |line| {
-                if let Some(url) = line.strip_prefix("PHOTO_BACKUP_URL=") {
+                if let Some(url) = line.strip_prefix("ENDER_BACKUP_URL=") {
                     ready = true;
                     let _ = events.send_blocking(ServerEvent::Ready(url.to_string()));
                 }
@@ -104,7 +110,7 @@ fn each_line(output: impl Read, mut f: impl FnMut(&str)) {
 }
 
 fn binary() -> PathBuf {
-    let name = if cfg!(windows) { "photo-backup.exe" } else { "photo-backup" };
+    let name = if cfg!(windows) { "ender-backup.exe" } else { "ender-backup" };
     let beside = env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(name)));
     match beside {
         Some(path) if path.exists() => path,
@@ -126,7 +132,7 @@ mod tests {
 
     #[test]
     fn says_where_it_answers_and_stops_with_us() {
-        let (server, rx) = run("echo hello; echo PHOTO_BACKUP_URL=http://localhost:1/; cat");
+        let (server, rx) = run("echo hello; echo ENDER_BACKUP_URL=http://localhost:1/; cat");
         assert_eq!(rx.recv_blocking().unwrap(), ServerEvent::Ready("http://localhost:1/".into()));
         let child = server.child.clone();
         let started = Instant::now();
@@ -147,7 +153,7 @@ mod tests {
 
     #[test]
     fn another_one_already_running() {
-        let (_server, rx) = run("echo PHOTO_BACKUP_URL=http://localhost:1/");
+        let (_server, rx) = run("echo ENDER_BACKUP_URL=http://localhost:1/");
         assert_eq!(rx.recv_blocking().unwrap(), ServerEvent::Ready("http://localhost:1/".into()));
         assert!(rx.recv_blocking().is_err());
     }

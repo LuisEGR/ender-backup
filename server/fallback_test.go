@@ -19,7 +19,7 @@ func missingDrivePath(t *testing.T) string {
 		}
 		t.Skip("no free drive letter")
 	}
-	return "/Volumes/NotConnected-photo-backup-test/Photos"
+	return "/Volumes/NotConnected-ender-backup-test/Photos"
 }
 
 func TestFallsBackWhenDriveMissing(t *testing.T) {
@@ -56,7 +56,7 @@ func TestMountMissing(t *testing.T) {
 	if mountMissing(t.TempDir()) || mountMissing(filepath.Join(t.TempDir(), "new", "deeper")) {
 		t.Fatal("existing or creatable folder reported as missing drive")
 	}
-	if runtime.GOOS == "darwin" && !mountMissing("/Volumes/NotConnected-photo-backup-test/Photos") {
+	if runtime.GOOS == "darwin" && !mountMissing("/Volumes/NotConnected-ender-backup-test/Photos") {
 		t.Fatal("missing volume not detected")
 	}
 }

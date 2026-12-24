@@ -4,7 +4,7 @@ mod logs;
 mod overview;
 mod settings;
 pub mod theme;
-mod widgets;
+pub mod widgets;
 
 use std::time::Duration;
 

@@ -1,14 +1,15 @@
 # Ender for desktop
 
-A native window for the photo-backup server, in Rust with [GPUI](https://www.gpui.rs), and a
+A native window for the ender-backup server, in Rust with [GPUI](https://www.gpui.rs), and a
 tray/menu-bar icon.
 
 - The Go server (`../server`) is bundled next to the app and started with `serve -desktop`. It
-  prints `PHOTO_BACKUP_URL=…` and the app talks to its local API there, the one the server's own
+  prints `ENDER_BACKUP_URL=…` and the app talks to its local API there, the one the server's own
   settings page uses. If a server is already running on the configured port (e.g. the one
   `scripts/service` installs), the app shows that one instead of starting a second.
 - Closing the window keeps Ender in the tray so phones can keep backing up; **Quit Ender** in
   the tray menu stops the server. The server also exits if the app dies (it watches its stdin).
+- A phone that asks to pair gets a small window of its own, also with the main one closed.
 - Tray menu: Open Ender, Start at login (starts hidden, in the tray), Quit Ender.
 - Texts are English in the code; `assets/es.json` translates them. The settings page
   (`../server/ui.html`), for servers without the app, has its own copy of the texts.

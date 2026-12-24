@@ -120,8 +120,8 @@ jobs:
           done
           ls -l installers
 
-      # Each installer over the 0.1 one of its kind: a single installed app, which starts and
-      # brings its server up.
+      # Each installer over the 0.1 one of its kind: a single installed app, which starts, brings
+      # its server up and keeps the settings, wherever the version before left them.
       - name: Try the Windows installers
         if: runner.os == 'Windows'
         shell: pwsh
@@ -151,22 +151,41 @@ jobs:
             if ($apps.Count -ne 1 -or $apps[0].DisplayVersion -ne $version) { throw "expected one Ender Backup, $version" }
 
             $exe = Join-Path $apps[0].InstallLocation.Trim('"') ender.exe
+            # The .exe finds only an old photo-backup folder; the .msi, that and the ender-backup
+            # one, which wins.
+            $folder = @{ exe = 'photo-backup'; msi = 'ender-backup' }[$kind]
+            Remove-Item $env:APPDATA\photo-backup, $env:APPDATA\ender-backup -Recurse -Force -ErrorAction SilentlyContinue
+            foreach ($f in 'photo-backup', $folder | Select-Object -Unique) {
+              New-Item -ItemType Directory $env:APPDATA\$f, $env:RUNNER_TEMP\$kind-$f, $env:RUNNER_TEMP\$kind-phone -Force | Out-Null
+              @{ id = "0123456789abcdef"; name = "trial-$kind-$f"; token = "token-$kind-$f"; port = 8770; dest = "$env:RUNNER_TEMP\$kind-$f"
+                 language = 'es'; compress = $true; remove_originals = $true
+                 device_dests = @{ PHONE = "$env:RUNNER_TEMP\$kind-phone"; AWAY = 'Q:\Phone' } } |
+                ConvertTo-Json | Set-Content $env:APPDATA\$f\config.json
+            }
             $app = Start-Process $exe -PassThru
             $answered = $false
             foreach ($i in 1..30) {
               Start-Sleep 1
               if ($app.HasExited) { throw "ender.exe ended with $($app.ExitCode)" }
-              try { $answered = (Invoke-WebRequest http://localhost:8765/ -TimeoutSec 2).StatusCode -eq 200 } catch {}
+              try { $state = Invoke-RestMethod http://localhost:8770/ui/state -TimeoutSec 2; $answered = $true } catch {}
               if ($answered -and $i -ge 5) { break }
             }
             if (-not $answered) { throw 'the server did not answer' }
+            $saved = Get-Content $env:APPDATA\ender-backup\config.json -Raw | ConvertFrom-Json
+            Write-Host "Settings: '$($state.name)', $($state.dest), $($state.language), phone in $($saved.device_dests.PHONE)"
+            if ($state.name -ne "trial-$kind-$folder" -or $saved.token -ne "token-$kind-$folder" -or
+                $state.dest -ne "$env:RUNNER_TEMP\$kind-$folder" -or $state.language -ne 'es' -or -not $state.compress.compress -or
+                -not $saved.remove_originals -or $saved.port -ne 8770 -or $saved.device_dests.AWAY -ne 'Q:\Phone' -or
+                $saved.device_dests.PHONE -ne "$env:RUNNER_TEMP\$kind-phone") { throw 'the settings were not kept' }
+            if (-not (Test-Path "$env:RUNNER_TEMP\$kind-phone\.ender-backup-data\index.db")) { throw "the phone's own folder is not in use" }
+            if (Test-Path (Join-Path (Split-Path $exe) photo-backup.exe)) { throw 'the old server was left behind' }
             $app.Refresh()
             Write-Host "Window: '$($app.MainWindowTitle)'"
             if ($app.MainWindowTitle -ne 'Ender Backup') { throw 'no window' }
 
             Stop-Process $app
             Start-Sleep 3
-            if (Get-Process photo-backup -ErrorAction SilentlyContinue) { throw 'the server outlived the app' }
+            if (Get-Process ender-backup -ErrorAction SilentlyContinue) { throw 'the server outlived the app' }
             if ($kind -eq 'exe') { Start-Process (Join-Path (Split-Path $exe) uninstall.exe) /S -Wait; Start-Sleep 5 }
           }
 

@@ -5,12 +5,12 @@ import (
 	"testing"
 )
 
-// With PHOTO_BACKUP_INSPECT=<folder>: which recorded files are missing from it, and which of
+// With ENDER_BACKUP_INSPECT=<folder>: which recorded files are missing from it, and which of
 // those still have a compressed copy (and so still count as backed up).
 func TestInspectFolder(t *testing.T) {
-	root := os.Getenv("PHOTO_BACKUP_INSPECT")
+	root := os.Getenv("ENDER_BACKUP_INSPECT")
 	if root == "" {
-		t.Skip("set PHOTO_BACKUP_INSPECT to run")
+		t.Skip("set ENDER_BACKUP_INSPECT to run")
 	}
 	d, err := OpenDestination(root)
 	if err != nil {

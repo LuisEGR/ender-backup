@@ -126,6 +126,10 @@ impl Model {
         self.measure_speeds(&state);
         if !self.dirty && !self.saving {
             self.form = Settings::from(&state);
+        } else if self.state.as_ref().is_some_and(|before| self.form.dest == before.dest) {
+            // The folder changes by itself when its drive comes or goes: saving something
+            // else mustn't bring back the one from before.
+            self.form.dest = state.dest.clone();
         }
         self.state = Some(Arc::new(state));
         self.load_qr(cx);
@@ -134,7 +138,7 @@ impl Model {
     fn measure_speeds(&mut self, state: &State) {
         let now = Instant::now();
         for d in &state.devices {
-            let s = self.speeds.entry(d.name.clone()).or_default();
+            let s = self.speeds.entry(d.id.clone()).or_default();
             if d.state != "uploading" {
                 s.per_second = 0.0;
             } else if let Some(at) = s.at
@@ -272,6 +276,27 @@ impl Model {
             cx.notify();
         }
         self.call(cx, move |c| c.decide_pair(&id, approve), |_, _, _| {});
+    }
+
+    /// Makes a phone save to a folder of its own, or to the default one (`dest` empty).
+    pub fn set_device_folder(&mut self, id: String, name: String, dest: String, cx: &mut Context<Self>) {
+        let own = !dest.is_empty();
+        self.call(
+            cx,
+            move |c| c.set_device_folder(&id, &dest),
+            move |this, _, cx| {
+                let (l, name) = (this.lang(), [("name", name.as_str())]);
+                let text = if own {
+                    l.tv(
+                        "{name} now saves to its own folder. It will check again what's backed up there.",
+                        &name,
+                    )
+                } else {
+                    l.tv("{name} now saves to the default folder.", &name)
+                };
+                this.say(text, cx);
+            },
+        );
     }
 
     pub fn restore_originals(&mut self, cx: &mut Context<Self>) {

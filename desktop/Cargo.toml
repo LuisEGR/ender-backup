@@ -1,6 +1,6 @@
 [package]
 name = "ender"
-version = "0.2.0"
+version = "0.2.1"
 description = "Ender: photo and video backup from your iPhone to this computer"
 edition = "2024"
 license = "MIT"
@@ -34,6 +34,7 @@ gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(windows)'.build-dependencies]
@@ -58,7 +59,7 @@ publisher = "luisg"
 authors = ["luisg"]
 category = "Photography"
 description = "Back up your iPhone's photos and videos to this computer"
-external-binaries = ["binaries/photo-backup"]
+external-binaries = ["binaries/ender-backup"]
 icons = ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
 out-dir = "dist"
 
@@ -84,7 +85,7 @@ name = "ender-backup"
 summary = "Back up your iPhone's photos and videos to this computer"
 assets = [
   { source = "target/release/ender", dest = "/usr/bin/ender", mode = "755" },
-  { source = "binaries/photo-backup-x86_64-unknown-linux-gnu", dest = "/usr/bin/photo-backup", mode = "755" },
+  { source = "binaries/ender-backup-x86_64-unknown-linux-gnu", dest = "/usr/bin/ender-backup", mode = "755" },
   { source = "installer/ender.desktop", dest = "/usr/share/applications/ender.desktop", mode = "644" },
   { source = "icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/ender.png", mode = "644" },
   { source = "icons/icon.png", dest = "/usr/share/icons/hicolor/512x512/apps/ender.png", mode = "644" },

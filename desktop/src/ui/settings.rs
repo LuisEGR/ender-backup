@@ -300,8 +300,10 @@ impl MainView {
                                 this.model.update(cx, |m, cx| m.act("open-folder", cx))
                             }))),
                     )
+                    .child(small(l.t("New phones save here. Each phone below can have a folder of its own."), p))
                     .child(small(indexed, p)),
             )
+            .children(self.phone_folders(p, cx))
             .child(
                 row(p, false)
                     .child(row_text(
@@ -338,6 +340,63 @@ impl MainView {
                     )),
                 ))
             })
+    }
+
+    /// Each phone's folder: the default one, or its own.
+    fn phone_folders(&self, p: &Palette, cx: &Context<Self>) -> Vec<AnyElement> {
+        let model = self.model.read(cx);
+        let l = model.lang();
+        let Some(state) = model.state.clone() else { return Vec::new() };
+        let listed = state.devices.iter().filter(|d| d.assets > 0 || d.own_dest || !d.is_away());
+        listed
+            .map(|d| {
+                let id = |what: &str| SharedString::from(format!("{what}-{}", d.id));
+                let (device, name, dest) = (d.id.clone(), d.title().to_string(), d.dest.clone());
+                let (reset_device, reset_name) = (device.clone(), name.clone());
+                let line = row(p, false)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name.clone()))
+                            .when(!d.own_dest, |el| el.child(small(l.t("Default folder"), p)))
+                            // Cut at the start: the folder's own name, at the end, tells them apart.
+                            .child(
+                                small(dest.clone(), p)
+                                    .id(id("folder"))
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .text_ellipsis_start()
+                                    .tooltip(tooltip(dest.clone())),
+                            ),
+                    )
+                    .child(button(id("change-folder"), l.t("Change…")).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let (device, name) = (device.clone(), name.clone());
+                            let l = this.model.read(cx).lang();
+                            let hint = l.tv(
+                                "Choose the folder for {name} in the window that just opened…",
+                                &[("name", &name)],
+                            );
+                            this.pick_folder(hint, dest.clone(), cx, move |m, folder, cx| {
+                                m.set_device_folder(device, name, folder, cx)
+                            });
+                        },
+                    )))
+                    .when(d.own_dest, |el| {
+                        el.child(button(id("default-folder"), l.t("Use default")).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                let (device, name) = (reset_device.clone(), reset_name.clone());
+                                this.model
+                                    .update(cx, |m, cx| m.set_device_folder(device, name, String::new(), cx));
+                            },
+                        )))
+                    });
+                let warning = (!d.dest_warning.is_empty())
+                    .then(|| small(l.t(&d.dest_warning), p).px(px(14.)).pb(px(10.)).text_color(p.warn));
+                div().child(line).children(warning).into_any_element()
+            })
+            .collect()
     }
 
     fn this_computer(&self, p: &Palette, cx: &Context<Self>) -> impl IntoElement {
@@ -562,8 +621,26 @@ impl MainView {
             )
     }
 
-    /// The system's folder dialog; the folder picked is saved at once.
+    /// The folder picked is saved at once.
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let hint = model.lang().t("Choose a folder in the window that just opened…");
+        let start = model.form.dest.clone();
+        self.pick_folder(hint, start, cx, |m, folder, cx| {
+            m.edit(|s| s.dest = folder, cx);
+            m.save(cx);
+        });
+    }
+
+    /// The system's folder dialog; `then` gets the folder picked, if one is. `hint` is shown
+    /// meanwhile.
+    fn pick_folder(
+        &mut self,
+        hint: String,
+        start: String,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Model, String, &mut Context<Model>) + 'static,
+    ) {
         let l = self.model.read(cx).lang();
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -572,13 +649,12 @@ impl MainView {
             prompt: Some(l.t("Choose where to save photos and videos").into()),
         });
         let model = self.model.clone();
-        model.update(cx, |m, cx| m.say(l.t("Choose a folder in the window that just opened…"), cx));
+        model.update(cx, |m, cx| m.say(hint, cx));
         cx.spawn(async move |_, cx| {
             let use_folder = |m: &mut Model, folder: Option<String>, cx: &mut Context<Model>| {
                 m.message = None;
                 if let Some(folder) = folder {
-                    m.edit(|s| s.dest = folder, cx);
-                    m.save(cx);
+                    then(m, folder, cx);
                 }
                 cx.notify();
             };
@@ -589,7 +665,7 @@ impl MainView {
                     model.update(cx, |m, cx| use_folder(m, folder, cx));
                 }
                 // No file chooser on this desktop (Linux without a portal): the server's.
-                _ => model.update(cx, |m, cx| m.call(cx, |c| c.pick_folder(), use_folder)),
+                _ => model.update(cx, |m, cx| m.call(cx, move |c| c.pick_folder(&start), use_folder)),
             }
         })
         .detach();

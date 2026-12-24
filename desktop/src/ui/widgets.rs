@@ -11,7 +11,7 @@ use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::tooltip::Tooltip;
 
-use super::theme::{Palette, palette};
+use super::theme::Palette;
 
 macro_rules! icons {
     ($($name:ident: $file:literal;)*) => {
@@ -27,7 +27,7 @@ macro_rules! icons {
 
 icons! {
     Home: "home"; Gear: "gear"; List: "list"; Photo: "photo"; Video: "video"; Disk: "disk";
-    Up: "up"; Squeeze: "squeeze"; Phone: "phone";
+    Squeeze: "squeeze"; Phone: "phone";
 }
 
 pub fn icon(icon: Icon, size: f32, color: Hsla) -> Svg {
@@ -136,16 +136,18 @@ pub fn bar(
     })
 }
 
-/// The jar (as on the iPhone): how much space the smaller copies save.
-pub fn jar(fraction: f32, title: String, subtitle: String, cx: &App) -> Div {
-    let p = palette(cx);
+/// The jar (as on the iPhone): how much of a phone is backed up. Its rim is `rim`.
+pub fn jar(fraction: f32, title: String, subtitle: String, rim: Hsla, p: &Palette) -> Div {
+    let p = *p;
     let text = if fraction >= 0.55 { p.on_liquid } else { p.ink };
     div()
         .relative()
-        .size(px(150.))
+        .flex_none()
+        .size(px(92.))
+        .m(px(6.))
         .child(
-            div().absolute().inset(px(-7.)).rounded_full().bg(p.jar_edge).shadow_md().p(px(1.)).child(
-                div().size_full().rounded_full().bg(p.jar_rim).p(px(6.)).child(
+            div().absolute().inset(px(-5.)).rounded_full().bg(rim).shadow_md().p(px(1.)).child(
+                div().size_full().rounded_full().bg(p.jar_rim).p(px(4.)).child(
                     div().size_full().rounded_full().bg(p.jar).child(
                         canvas(
                             |_, _, _| (),
@@ -167,15 +169,19 @@ pub fn jar(fraction: f32, title: String, subtitle: String, cx: &App) -> Div {
                 .text_color(text)
                 .child(
                     div()
-                        .text_size(px(36.))
-                        .line_height(px(38.))
+                        .text_size(px(24.))
+                        .line_height(px(26.))
                         .font_weight(gpui::FontWeight::BLACK)
                         .child(title),
                 )
-                .child(div().text_size(px(12.)).font_weight(gpui::FontWeight::SEMIBOLD).child(subtitle)),
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .line_height(px(13.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(subtitle),
+                ),
         )
-        .child(div().absolute().left(px(-18.)).bottom(px(-6.)).child(sprig(34., &p)))
-        .child(div().absolute().right(px(-12.)).bottom(px(-3.)).child(mushroom(27., &p)))
 }
 
 /// Fills a circle up to `fraction` of its height, with the surface seen slightly from above.
@@ -204,7 +210,7 @@ fn paint_liquid(bounds: Bounds<Pixels>, fraction: f32, p: &Palette, window: &mut
     }
 
     // The surface: an ellipse kept inside the wall.
-    let depth = 6_f32.min(radius - level.abs());
+    let depth = 4_f32.min(radius - level.abs());
     let width = half(level.abs() + depth / 2.);
     if width > 0. && depth > 0. {
         let mut surface = PathBuilder::fill();

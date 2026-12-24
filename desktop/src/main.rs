@@ -1,4 +1,4 @@
-//! Ender Backup for the desktop: runs the photo-backup server and shows its status and
+//! Ender Backup for the desktop: runs the ender-backup server and shows its status and
 //! settings in a window, with a tray icon. Closing the window keeps Ender running in the
 //! tray so phones can keep backing up; "Quit Ender" stops the server too. If a server is
 //! already running (started some other way), the window just shows that one.
@@ -9,6 +9,7 @@ mod format;
 mod i18n;
 mod instance;
 mod model;
+mod pairing;
 mod paths;
 mod prefs;
 mod server;
@@ -125,6 +126,7 @@ fn start(hidden: bool, tray_actions: Sender<TrayAction>, actions: Receiver<TrayA
     .detach();
 
     start_server(cx);
+    pairing::watch(model, cx);
     // Without a tray icon there would be no way to reach a hidden Ender.
     if !hidden || no_tray {
         show_window(cx);

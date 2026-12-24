@@ -132,6 +132,6 @@ func TestFolderBytes(t *testing.T) {
 	waitFor(t, "folder size", func() bool {
 		e.do("GET", "/api/info", nil, &info)
 		n, ok := info["folder_bytes"].(float64)
-		return ok && n >= 15 // plus the index database in .photo-backup
+		return ok && n >= 15 // plus the index database in .ender-backup-data
 	})
 }

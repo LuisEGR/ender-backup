@@ -1321,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "ender"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1334,6 +1334,7 @@ dependencies = [
  "image",
  "interprocess",
  "jiff 0.2.46",
+ "raw-window-handle",
  "regex",
  "serde",
  "serde_json",

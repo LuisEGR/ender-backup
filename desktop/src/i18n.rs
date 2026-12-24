@@ -130,6 +130,7 @@ mod tests {
             include_str!("tray.rs"),
             include_str!("format.rs"),
             include_str!("model.rs"),
+            include_str!("pairing.rs"),
             include_str!("ui/mod.rs"),
             include_str!("ui/overview.rs"),
             include_str!("ui/settings.rs"),

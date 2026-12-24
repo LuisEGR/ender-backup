@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 )
@@ -61,7 +62,8 @@ func (s *Store) missingFiles() (map[string]bool, error) {
 	return missing, nil
 }
 
-// sweep checks the recorded files and changes the token if the set of missing ones changed.
+// sweep checks the recorded files and changes the token if the set of missing ones changed,
+// and updates the favorites folder (favfolder.go).
 // It reports false when it couldn't check (the folder is being indexed).
 func (d *Destination) sweep() bool {
 	if running, _ := d.Indexing(); running {
@@ -70,6 +72,10 @@ func (d *Destination) sweep() bool {
 	missing, err := d.store.missingFiles()
 	if err != nil {
 		return false
+	}
+	// Outside the lock: the first run makes every link, which takes a while.
+	if err := d.store.syncFavoritesFolder(); err != nil {
+		log.Printf("favorites folder: %v", err)
 	}
 	d.state.mu.Lock()
 	defer d.state.mu.Unlock()

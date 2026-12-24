@@ -70,12 +70,14 @@ func (s *Server) handleRestoreOriginals(w http.ResponseWriter, r *http.Request) 
 	if r.ContentLength > 0 && !readJSON(w, r, &req) {
 		return
 	}
-	d, release := s.use()
-	defer release()
-	n, bytes, err := d.store.WantOriginalsBack(req.Format, req.MaxBytes)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	var n, bytes int64
+	for _, d := range s.destinations() { // every phone's folder
+		dn, db, err := d.store.WantOriginalsBack(req.Format, req.MaxBytes)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		n, bytes = n+dn, bytes+db
 	}
 	s.events.add("Asked for %d deleted originals back (%s): phones will send them again", n, humanBytes(bytes))
 	writeJSON(w, map[string]any{"ok": true, "count": n, "bytes": bytes})

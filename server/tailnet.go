@@ -14,12 +14,12 @@ import (
 	"time"
 )
 
-// Finding other photo-backup servers on the Tailscale network. Bonjour doesn't cross
+// Finding other ender-backup servers on the Tailscale network. Bonjour doesn't cross
 // Tailscale (no multicast), so the phone, away from home, asks any server it can reach
 // for this list (/pair/peers). Each server reads its tailnet's devices from the local
-// Tailscale app and checks which answer on photo-backup's usual ports.
+// Tailscale app and checks which answer on ender-backup's usual ports.
 
-// peerPorts are the ports a photo-backup server is looked for on.
+// peerPorts are the ports a ender-backup server is looked for on.
 var peerPorts = []int{8765, 8766, 8767, 8768, 8769, 8770}
 
 type tailnetPeer struct {
@@ -90,7 +90,7 @@ func tailnetDevices(ctx context.Context) ([]string, error) {
 	return ips, nil
 }
 
-// probePeer returns the photo-backup server answering at ip on one of peerPorts.
+// probePeer returns the ender-backup server answering at ip on one of peerPorts.
 func probePeer(ctx context.Context, ip string) (tailnetPeer, bool) {
 	client := &http.Client{Timeout: 2 * time.Second}
 	type hit struct {
@@ -127,7 +127,7 @@ func probePeer(ctx context.Context, ip string) (tailnetPeer, bool) {
 	return tailnetPeer{}, false
 }
 
-// findPeers lists the photo-backup servers on the tailnet other than this one.
+// findPeers lists the ender-backup servers on the tailnet other than this one.
 func (s *Server) findPeers(ctx context.Context) []tailnetPeer {
 	ips, err := tailnetDevices(ctx)
 	if err != nil || len(ips) == 0 {
@@ -165,7 +165,7 @@ func (s *Server) watchPeers() {
 	}
 }
 
-// handlePeers lists the other photo-backup servers this one found on the tailnet.
+// handlePeers lists the other ender-backup servers this one found on the tailnet.
 func (s *Server) handlePeers(w http.ResponseWriter, r *http.Request) {
 	s.peers.mu.Lock()
 	peers := append([]tailnetPeer{}, s.peers.peers...)

@@ -1,10 +1,10 @@
 [Unit]
-Description=photo-backup server (iPhone backups over Wi-Fi)
+Description=ender-backup server (iPhone backups over Wi-Fi)
 Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/photo-backup serve -no-dialogs
+ExecStart=%h/.local/bin/ender-backup serve -no-dialogs
 Restart=on-failure
 RestartSec=5
 

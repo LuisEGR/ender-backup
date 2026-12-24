@@ -1,5 +1,5 @@
 //! Builds the server (../server, in Go) for the same target, where cargo-packager takes it
-//! from (binaries/photo-backup-<target>), and on Windows gives the .exe its icon.
+//! from (binaries/ender-backup-<target>), and on Windows gives the .exe its icon.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -26,10 +26,10 @@ fn build_server() {
     let desktop = PathBuf::from(var("CARGO_MANIFEST_DIR"));
     let server = desktop.join("../server");
     let extension = if os == "windows" { ".exe" } else { "" };
-    let out = desktop.join("binaries").join(format!("photo-backup-{}{extension}", var("TARGET")));
+    let out = desktop.join("binaries").join(format!("ender-backup-{}{extension}", var("TARGET")));
 
     // Built aside and copied when it's another one, or cargo would see a change every time.
-    let fresh = PathBuf::from(var("OUT_DIR")).join("photo-backup");
+    let fresh = PathBuf::from(var("OUT_DIR")).join("ender-backup");
 
     let built = Command::new("go")
         .args(["build", "-trimpath", "-ldflags", "-s -w", "-o"])
