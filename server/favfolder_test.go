@@ -36,6 +36,11 @@ func TestFavoritesFolder(t *testing.T) {
 	}
 	sync()
 	dir := filepath.Join(e.root, favoritesDirNames[systemLanguage()])
+	// Shortcuts give long paths; the temporary folder can come as a short one (RUNNER~1).
+	root, err := filepath.EvalSymlinks(e.root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	links := func() map[string]string { // link name → target, relative to the root
 		t.Helper()
 		out := map[string]string{}
@@ -45,7 +50,10 @@ func TestFavoritesFolder(t *testing.T) {
 			if err != nil {
 				continue
 			}
-			rel, _ := filepath.Rel(e.root, target)
+			if long, err := filepath.EvalSymlinks(target); err == nil {
+				target = long
+			}
+			rel, _ := filepath.Rel(root, target)
 			out[de.Name()] = filepath.ToSlash(rel)
 		}
 		return out

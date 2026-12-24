@@ -431,7 +431,11 @@ func TestNotSmallerCopyIsNotKept(t *testing.T) {
 	e.srv.mu.Unlock()
 	d.StartConverter(e.srv.compressSettings, &e.srv.events)
 	var st ConversionStats
-	waitFor(t, "handled", func() bool { st, _ = d.store.conversionStats(true, false); return st.Remaining == 0 })
+	waitFor(t, "handled", func() bool {
+		// Counted before what remains, so Remaining alone can reach 0 a moment earlier.
+		st, _ = d.store.conversionStats(true, false)
+		return st.Remaining == 0 && st.Converted+st.NotSmaller+st.Failed == 1
+	})
 	if st.NotSmaller != 1 || st.Converted != 0 || st.Failed != 0 {
 		t.Fatalf("stats %+v, want 1 kept as it was", st)
 	}
