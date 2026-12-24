@@ -1,18 +1,25 @@
-# The desktop app's installers for Windows, macOS and Linux. The macOS app is signed and
-# notarized (APPLE_* secrets); Windows and Linux builds are not signed yet.
-# - Run it by hand (Actions › Build › Run workflow): the installers are attached to the run.
-# - Push a tag (git tag v0.1.0 && git push origin v0.1.0): they also go to a draft GitHub
+# The desktop app: its tests and its installers for Windows, macOS and Linux.
+# - On a pull request that touches it: unsigned installers, attached to the run to try them.
+# - Run it by hand (Actions › Build › Run workflow): the same, with the macOS app signed and
+#   notarized (APPLE_* secrets). Windows and Linux builds are not signed yet.
+# - Push a tag (git tag v0.2.0 && git push origin v0.2.0): they also go to a draft GitHub
 #   release for that tag, to publish when ready. The tag should match the version in
-#   desktop/src-tauri/tauri.conf.json.
+#   desktop/Cargo.toml.
 name: Build
 
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths: ["desktop/**", "server/**", ".github/workflows/build.yml"]
   workflow_dispatch:
 
 permissions:
-  contents: write # creating the draft release
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   desktop:
@@ -22,11 +29,18 @@ jobs:
         include:
           - os: windows-latest
             name: windows-x64
+            formats: nsis,wix
           - os: macos-latest
             name: macos-arm64
+            formats: app,dmg
           - os: ubuntu-22.04
             name: linux-x64
+            formats: deb,appimage
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
 
@@ -34,75 +48,168 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+          sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
 
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: desktop/src-tauri -> target
+          workspaces: desktop
 
-      - name: Install
-        working-directory: desktop
-        run: npm ci
-      - name: Build the server (Tauri sidecar)
-        working-directory: desktop
-        run: npm run sidecar
+      - name: Install the packagers
+        run: |
+          cargo install cargo-packager --version 0.11.8 --locked
+          if [[ "$RUNNER_OS" == Linux ]]; then cargo install cargo-generate-rpm --version 0.21.1 --locked; fi
 
-      - uses: tauri-apps/tauri-action@v0
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+
+      # cargo-packager 0.11 downloads this one without execute permission for everyone, which
+      # appimagetool now refuses. It keeps the one it finds.
+      - name: AppImage launcher
+        if: runner.os == 'Linux'
+        run: |
+          tools=~/.cache/.cargo-packager/AppImage
+          mkdir -p "$tools"
+          curl -fsSL --retry 3 -o "$tools/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 755 "$tools/AppRun-x86_64"
+
+      - name: Set the macOS signing identity
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # macOS: Tauri imports the Developer ID certificate into a temporary keychain, signs,
-          # then notarizes with Apple and staples the ticket. Ignored on Windows and Linux.
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          perl -pi -e '$_ .= "signing-identity = \"$ENV{APPLE_SIGNING_IDENTITY}\"\n" if /^\[package\.metadata\.packager\.macos\]/' Cargo.toml
+
+      # With that identity, cargo-packager imports the certificate into a temporary keychain,
+      # signs, notarizes the app with Apple and staples the ticket.
+      - name: Package
+        env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        with:
-          projectPath: desktop
-          # Only tag builds make a release; manual runs just build.
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-          releaseName: Ender Backup __VERSION__
-          releaseBody: Ender Backup __VERSION__ for Windows, macOS (Apple silicon) and Linux.
-          releaseDraft: true
+        run: |
+          cargo packager --release --formats ${{ matrix.formats }}
+          if [[ "$RUNNER_OS" == Linux ]]; then cargo generate-rpm -o dist/; fi
 
-      # Tauri notarizes the app but only signs the .dmg around it; notarize and staple the .dmg
-      # too (a downloaded, unnotarized .dmg is rejected by Gatekeeper), and replace the release copy.
+      # The app inside is notarized; the .dmg around it is only signed, and Gatekeeper rejects a
+      # downloaded .dmg that isn't notarized too.
       - name: Notarize the DMG
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          dmg=$(ls desktop/src-tauri/target/release/bundle/dmg/*.dmg)
-          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
-          xcrun stapler staple "$dmg"
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            # GitHub turns the spaces in asset names into dots.
-            cp "$dmg" "$RUNNER_TEMP/$(basename "$dmg" | tr ' ' '.')"
-            gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/$(basename "$dmg" | tr ' ' '.')" --clobber
-          fi
+          xcrun notarytool submit dist/*.dmg --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+          xcrun stapler staple dist/*.dmg
+
+      # The names the installers have had since 0.1 (Ender.Backup_0.1.0_x64-setup.exe).
+      - name: Name the installers
+        run: |
+          mkdir installers
+          for file in dist/*.{exe,msi,dmg,deb,rpm,AppImage}; do
+            [[ -f "$file" ]] || continue
+            name=$(basename "$file" | sed -E 's/^(ender-backup|ender|Ender Backup)([-_][0-9])/Ender.Backup\2/; s/_x86_64\.AppImage$/_amd64.AppImage/')
+            cp "$file" "installers/$name"
+          done
+          ls -l installers
+
+      # Each installer over the 0.1 one of its kind: a single installed app, which starts, brings
+      # its server up and keeps the settings, wherever the version before left them.
+      - name: Try the Windows installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download v0.1.0 --dir old --pattern '*.exe' --pattern '*.msi'
+          function Install($file) {
+            Write-Host "Installing $file"
+            $p = if ($file.Extension -eq '.msi') { Start-Process msiexec "/i `"$file`" /qn" -Wait -PassThru }
+                 else { Start-Process $file /S -Wait -PassThru }
+            if ($p.ExitCode -ne 0) { throw "$($file.Name) ended with $($p.ExitCode)" }
+          }
+          function Installed {
+            Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,
+              HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*,
+              HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue |
+              Where-Object DisplayName -eq 'Ender Backup'
+          }
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(.+)"').Groups[1].Value
+          foreach ($kind in 'exe', 'msi') {
+            Install (Get-Item old/*.$kind)
+            Install (Get-Item installers/*.$kind)
+            $apps = @(Installed)
+            $apps | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString | Out-String | Write-Host
+            if ($apps.Count -ne 1 -or $apps[0].DisplayVersion -ne $version) { throw "expected one Ender Backup, $version" }
+
+            $exe = Join-Path $apps[0].InstallLocation.Trim('"') ender.exe
+            # The .exe finds only an old photo-backup folder; the .msi, that and the ender-backup
+            # one, which wins.
+            $folder = @{ exe = 'photo-backup'; msi = 'ender-backup' }[$kind]
+            Remove-Item $env:APPDATA\photo-backup, $env:APPDATA\ender-backup -Recurse -Force -ErrorAction SilentlyContinue
+            foreach ($f in 'photo-backup', $folder | Select-Object -Unique) {
+              New-Item -ItemType Directory $env:APPDATA\$f, $env:RUNNER_TEMP\$kind-$f, $env:RUNNER_TEMP\$kind-phone -Force | Out-Null
+              @{ id = "0123456789abcdef"; name = "trial-$kind-$f"; token = "token-$kind-$f"; port = 8770; dest = "$env:RUNNER_TEMP\$kind-$f"
+                 language = 'es'; compress = $true; remove_originals = $true
+                 device_dests = @{ PHONE = "$env:RUNNER_TEMP\$kind-phone"; AWAY = 'Q:\Phone' } } |
+                ConvertTo-Json | Set-Content $env:APPDATA\$f\config.json
+            }
+            $app = Start-Process $exe -PassThru
+            $answered = $false
+            foreach ($i in 1..30) {
+              Start-Sleep 1
+              if ($app.HasExited) { throw "ender.exe ended with $($app.ExitCode)" }
+              try { $state = Invoke-RestMethod http://localhost:8770/ui/state -TimeoutSec 2; $answered = $true } catch {}
+              if ($answered -and $i -ge 5) { break }
+            }
+            if (-not $answered) { throw 'the server did not answer' }
+            $saved = Get-Content $env:APPDATA\ender-backup\config.json -Raw | ConvertFrom-Json
+            Write-Host "Settings: '$($state.name)', $($state.dest), $($state.language), phone in $($saved.device_dests.PHONE)"
+            if ($state.name -ne "trial-$kind-$folder" -or $saved.token -ne "token-$kind-$folder" -or
+                $state.dest -ne "$env:RUNNER_TEMP\$kind-$folder" -or $state.language -ne 'es' -or -not $state.compress.compress -or
+                -not $saved.remove_originals -or $saved.port -ne 8770 -or $saved.device_dests.AWAY -ne 'Q:\Phone' -or
+                $saved.device_dests.PHONE -ne "$env:RUNNER_TEMP\$kind-phone") { throw 'the settings were not kept' }
+            if (-not (Test-Path "$env:RUNNER_TEMP\$kind-phone\.ender-backup-data\index.db")) { throw "the phone's own folder is not in use" }
+            if (Test-Path (Join-Path (Split-Path $exe) photo-backup.exe)) { throw 'the old server was left behind' }
+            $app.Refresh()
+            Write-Host "Window: '$($app.MainWindowTitle)'"
+            if ($app.MainWindowTitle -ne 'Ender Backup') { throw 'no window' }
+
+            Stop-Process $app
+            Start-Sleep 3
+            if (Get-Process ender-backup -ErrorAction SilentlyContinue) { throw 'the server outlived the app' }
+            if ($kind -eq 'exe') { Start-Process (Join-Path (Split-Path $exe) uninstall.exe) /S -Wait; Start-Sleep 5 }
+          }
 
       - uses: actions/upload-artifact@v4
         with:
           name: ender-backup-${{ matrix.name }}
-          path: |
-            desktop/src-tauri/target/release/bundle/nsis/*.exe
-            desktop/src-tauri/target/release/bundle/msi/*.msi
-            desktop/src-tauri/target/release/bundle/dmg/*.dmg
-            desktop/src-tauri/target/release/bundle/deb/*.deb
-            desktop/src-tauri/target/release/bundle/rpm/*.rpm
-            desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+          path: desktop/installers/*
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # creating the draft release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          gh release create "$GITHUB_REF_NAME" installers/* --draft --title "Ender Backup $version" \
+            --notes "Ender Backup $version for Windows, macOS (Apple silicon) and Linux."

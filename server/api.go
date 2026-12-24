@@ -23,7 +23,7 @@ import (
 const apiVersion = 1
 
 // serverVersion is shown in the app's About section.
-const serverVersion = "0.20.0"
+const serverVersion = "0.21.0"
 
 // Destination is one backup folder and its index.
 type Destination struct {
@@ -37,8 +37,38 @@ type Destination struct {
 	state  folderState
 }
 
+// The app's own folder inside a backup folder (index, temporary uploads), hidden from the
+// user; earlier versions called it .photo-backup.
+const (
+	dataDirName       = ".ender-backup-data"
+	legacyDataDirName = ".photo-backup"
+)
+
+// dataDir finds (creating if needed) the app's folder in a backup folder, moving an
+// earlier version's folder to the new name and hiding it.
+func dataDir(root string) (string, error) {
+	dir := filepath.Join(root, dataDirName)
+	legacy := filepath.Join(root, legacyDataDirName)
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		if _, err := os.Stat(legacy); err == nil {
+			if err := os.Rename(legacy, dir); err != nil {
+				// Still in use (another copy of the server): keep using it as it is.
+				log.Printf("could not rename %s to %s: %v", legacy, dir, err)
+				return legacy, nil
+			}
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if err := hideDir(dir); err != nil {
+		log.Printf("could not hide %s: %v", dir, err)
+	}
+	return dir, nil
+}
+
 // OpenDestination opens (creating if needed) a backup folder and its index at
-// <root>/.photo-backup/index.db.
+// <root>/.ender-backup-data/index.db.
 func OpenDestination(root string) (*Destination, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -47,11 +77,15 @@ func OpenDestination(root string) (*Destination, error) {
 	if mountMissing(root) {
 		return nil, errDriveMissing
 	}
-	tmp := filepath.Join(root, ".photo-backup", "tmp")
+	data, err := dataDir(root)
+	if err != nil {
+		return nil, err
+	}
+	tmp := filepath.Join(data, "tmp")
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		return nil, err
 	}
-	store, err := OpenStore(filepath.Join(root, ".photo-backup", "index.db"), root)
+	store, err := OpenStore(filepath.Join(data, "index.db"), root)
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +109,7 @@ type Server struct {
 
 	// deviceFolders puts each phone's files in its own subfolder instead of the destination root.
 	deviceFolders atomic.Bool
+	gathered      sync.Map // destination root + phone ID: files already brought back from its old subfolder
 	// preferredDest is the chosen folder while its drive is missing and the default folder
 	// is used instead (see fallback.go); destWarning explains that to the user.
 	preferredDest, destWarning string
@@ -82,19 +117,22 @@ type Server struct {
 	albumFolders atomic.Bool
 	// lang: the language chosen in the settings, "" for the computer's (guarded by mu; i18n.go).
 	lang string
-	// peers: other photo-backup servers found on the Tailscale network.
+	// peers: other ender-backup servers found on the Tailscale network.
 	peers peerList
 	// compress: convert photos to AVIF in the background (guarded by mu).
 	compress CompressSettings
 	// nativeDialogs asks to approve pairing requests with a desktop dialog (off in tests).
 	nativeDialogs bool
+	// desktopSeen: when the desktop app last asked for pairing requests (unix ns; pair.go).
+	desktopSeen atomic.Int64
 
 	placeMu sync.Mutex // serializes choosing a free filename + renaming into place
 	events  eventLog
 	pairs   pairRequests
 	// activity: what each phone is doing now (activity.go).
 	activity activityLog
-	library  libraryCache // the folder's photo/video summary for the settings page
+	library  libraryCache // each folder's photo/video summary for the settings page
+	devs     deviceDests  // phones with a folder of their own (guarded by mu; devicedest.go)
 
 	bonjourMu sync.Mutex
 	bonjour   advertiser
@@ -115,29 +153,55 @@ func (s *Server) use() (d *Destination, release func()) {
 	return s.dest, s.mu.RUnlock
 }
 
-// SetDestination switches to another backup folder once in-flight requests finish.
+// SetDestination switches the default folder once in-flight requests finish. Phones
+// with a folder of their own (devicedest.go) keep it, even if it was the old default.
 func (s *Server) SetDestination(root string) error {
-	d, err := OpenDestination(root)
-	if err != nil {
-		return err
+	s.mu.Lock()
+	d, reused := s.devs.extra[destKey(root)], false
+	if d != nil {
+		delete(s.devs.extra, destKey(root)) // already open for some phones: becomes the default
+		reused = true
+	}
+	s.mu.Unlock()
+	if d == nil {
+		var err error
+		if d, err = OpenDestination(root); err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	old := s.dest
 	s.dest = d
+	if s.referencedLocked(old) {
+		if s.devs.extra == nil {
+			s.devs.extra = map[string]*Destination{}
+		}
+		s.devs.extra[destKey(old.root)] = old // still some phones' folder
+		old = nil
+	}
 	s.mu.Unlock()
 	s.events.add("Saving to %s", d.root)
-	d.StartIndexing(&s.events)
-	d.ProbeDrive(&s.events)
-	d.StartConverter(s.compressSettings, &s.events)
-	d.StartWatching(30 * time.Second)
+	if !reused {
+		s.startDestination(d)
+	}
+	if old == nil {
+		return nil
+	}
 	return old.Close()
 }
 
 func (s *Server) Close() error {
 	s.mu.Lock() // waits for requests in flight
 	d := s.dest
+	extra := s.devs.extra
+	s.devs.extra = nil
 	s.mu.Unlock()
 	// Outside the lock: stopping the converter waits for it, and it reads the settings.
+	for _, e := range extra {
+		if e != d {
+			e.Close()
+		}
+	}
 	return d.Close()
 }
 
@@ -168,10 +232,15 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "invalid token — scan the QR code again")
 			return
 		}
-		s.activity.request(r, time.Now())
+		library := s.activity.request(r, time.Now())
 		if dev := r.Header.Get("X-Device-Id"); dev != "" {
-			d, release := s.use()
+			d, release := s.useDevice(dev)
 			err := d.store.TouchDevice(dev, r.Header.Get("X-Device-Name"))
+			if library != nil && err == nil {
+				if b, jerr := json.Marshal(library); jerr == nil {
+					err = d.store.SaveLibrary(dev, string(b))
+				}
+			}
 			release()
 			if err != nil {
 				log.Printf("touch device: %v", err)
@@ -187,17 +256,15 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 
 	// Where this phone's files go, so the app can show it.
-	d, release := s.use()
+	dev := r.Header.Get("X-Device-Id")
+	d, release := s.useDevice(dev)
 	defer release()
-	folder := d.root
-	if dev := r.Header.Get("X-Device-Id"); dev != "" && s.deviceFolders.Load() {
-		sub, err := d.store.DeviceFolder(dev, r.Header.Get("X-Device-Name"))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		folder = filepath.Join(d.root, sub)
+	sub, err := s.phoneSubfolder(d, dev, r.Header.Get("X-Device-Name"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
+	folder := filepath.Join(d.root, sub)
 	indexing, indexed := d.Indexing()
 	resp := map[string]any{"name": name, "id": s.id, "version": apiVersion, "folder": folder,
 		"os": runtime.GOOS, "server_version": serverVersion,
@@ -207,7 +274,9 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	if total, free, err := diskUsage(d.root); err == nil {
 		resp["disk_total"], resp["disk_free"] = total, free
 	}
-	if _, warning := s.fallbackState(); warning != "" {
+	if own, warning := s.deviceFolderSetting(dev); warning != "" {
+		resp["folder_warning"] = warning
+	} else if _, warning := s.fallbackState(); warning != "" && own == "" {
 		resp["folder_warning"] = warning
 	}
 	if n, ok := d.FolderBytes(); ok {
@@ -242,13 +311,14 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "device_id required")
 		return
 	}
-	d, release := s.use()
+	d, release := s.useDevice(req.DeviceID)
 	defer release()
 	ids, err := d.store.BackedUp(req.DeviceID, req.AssetIDs)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	items := make([]phoneItem, 0, len(req.Assets))
 	for _, a := range req.Assets {
 		paths, err := d.store.assetFiles(req.DeviceID, a.ID)
 		if err == nil && len(paths) == 0 {
@@ -258,6 +328,7 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		items = append(items, newPhoneItem(a, paths))
 		if len(paths) > 0 {
 			ids = append(ids, a.ID)
 			if a.Favorite != nil {
@@ -265,6 +336,9 @@ func (s *Server) handleCheck(w http.ResponseWriter, r *http.Request) {
 			}
 			s.syncAlbums(d, req.DeviceID, r.Header.Get("X-Device-Name"), paths, a.Albums)
 		}
+	}
+	if err := d.store.RecordPhoneItems(req.DeviceID, items); err != nil {
+		log.Printf("record phone items: %v", err)
 	}
 	indexing, _ := d.Indexing()
 	writeJSON(w, map[string]any{"backed_up": ids, "indexing": indexing, "state": d.StateToken()})
@@ -286,7 +360,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		expectedSize, _ = strconv.ParseInt(v, 10, 64)
 	}
 
-	d, release := s.use()
+	d, release := s.useDevice(device)
 	defer release()
 	tmp, err := os.CreateTemp(d.tmpDir, "upload-*")
 	if err != nil {
@@ -297,7 +371,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	defer os.Remove(tmpPath) // no-op once renamed into place
 
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), throttled(r.Body))
+	arrived, done := s.activity.receiving(device, filename, time.Now())
+	n, err := io.Copy(io.MultiWriter(tmp, h, arrived), throttled(r.Body))
+	done()
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
@@ -329,13 +405,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !dup {
-		folder := ""
-		if s.deviceFolders.Load() {
-			var ferr error
-			if folder, ferr = d.store.DeviceFolder(device, r.Header.Get("X-Device-Name")); ferr != nil {
-				writeError(w, http.StatusInternalServerError, ferr.Error())
-				return
-			}
+		folder, ferr := s.phoneSubfolder(d, device, r.Header.Get("X-Device-Name"))
+		if ferr != nil {
+			writeError(w, http.StatusInternalServerError, ferr.Error())
+			return
 		}
 		if albums := q["album"]; s.albumFolders.Load() {
 			folder = albumFolder(folder, albums)
@@ -422,7 +495,7 @@ func (s *Server) handleCommit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "device_id and asset_id required")
 		return
 	}
-	d, release := s.use()
+	d, release := s.useDevice(req.DeviceID)
 	defer release()
 	missing, err := d.store.CommitAsset(req.DeviceID, req.AssetID, req.MediaType, req.CreatedAt, req.Resources)
 	if err != nil {
@@ -446,7 +519,7 @@ func (s *Server) handleDeleted(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	d, release := s.use()
+	d, release := s.useDevice(req.DeviceID)
 	defer release()
 	if err := d.store.MarkDeleted(req.DeviceID, req.AssetIDs); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

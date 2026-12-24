@@ -93,11 +93,11 @@ func TestVideoSwitchOnly(t *testing.T) {
 	}
 }
 
-// With PHOTO_BACKUP_TEST_VIDEOS=<folder or file>: what an AV1 copy of each video there couldn't keep.
+// With ENDER_BACKUP_TEST_VIDEOS=<folder or file>: what an AV1 copy of each video there couldn't keep.
 func TestWhatCopiesCantKeep(t *testing.T) {
-	dir := os.Getenv("PHOTO_BACKUP_TEST_VIDEOS")
+	dir := os.Getenv("ENDER_BACKUP_TEST_VIDEOS")
 	if dir == "" {
-		t.Skip("set PHOTO_BACKUP_TEST_VIDEOS to run")
+		t.Skip("set ENDER_BACKUP_TEST_VIDEOS to run")
 	}
 	paths := []string{dir} // a folder of videos, or one video
 	if st, err := os.Stat(dir); err == nil && st.IsDir() {
@@ -120,12 +120,12 @@ func TestWhatCopiesCantKeep(t *testing.T) {
 	}
 }
 
-// With PHOTO_BACKUP_TEST_VIDEOS=<folder or file>: a quick AV1 copy of each video gets the
+// With ENDER_BACKUP_TEST_VIDEOS=<folder or file>: a quick AV1 copy of each video gets the
 // original's metadata tracks (same samples) and user data copied over.
 func TestCarryTracksReal(t *testing.T) {
-	dir := os.Getenv("PHOTO_BACKUP_TEST_VIDEOS")
+	dir := os.Getenv("ENDER_BACKUP_TEST_VIDEOS")
 	if dir == "" {
-		t.Skip("set PHOTO_BACKUP_TEST_VIDEOS to run")
+		t.Skip("set ENDER_BACKUP_TEST_VIDEOS to run")
 	}
 	tools := findVideoTools()
 	paths := []string{dir}
@@ -182,12 +182,12 @@ func TestCarryTracksReal(t *testing.T) {
 	}
 }
 
-// With PHOTO_BACKUP_TEST_VIDEO=<file>: the full conversion (quality search, Dolby Vision,
+// With ENDER_BACKUP_TEST_VIDEO=<file>: the full conversion (quality search, Dolby Vision,
 // metadata tracks) leaves nothing behind when ffmpeg supports it all.
 func TestConvertToAV1Real(t *testing.T) {
-	src := os.Getenv("PHOTO_BACKUP_TEST_VIDEO")
+	src := os.Getenv("ENDER_BACKUP_TEST_VIDEO")
 	if src == "" {
-		t.Skip("set PHOTO_BACKUP_TEST_VIDEO to run")
+		t.Skip("set ENDER_BACKUP_TEST_VIDEO to run")
 	}
 	dst := filepath.Join(t.TempDir(), "copy.av1.mp4")
 	res, err := convertToAV1(context.Background(), src, dst, findVideoLevel(defaultVideoLevel), nil)

@@ -1,0 +1,96 @@
+[package]
+name = "ender"
+version = "0.2.1"
+description = "Ender: photo and video backup from your iPhone to this computer"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+auto-launch = "0.6"
+gpui = "0.3"
+gpui-base = "1.1"
+gpui-component = "1.1"
+gpui-component-assets = { package = "gpui-kit-assets", version = "1.1" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+interprocess = "2"
+jiff = "0.2"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sys-locale = "0.3"
+ureq = { version = "3", default-features = false, features = ["json"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+gpui_platform = { version = "0.3", features = ["font-kit"] }
+tray-icon = { version = "0.29", default-features = false }
+
+# On Linux the tray icon goes over D-Bus (no GTK).
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+# The interface's dependencies are slow to draw with when unoptimized.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+# Installers: cargo packager --release (the .rpm: cargo generate-rpm), see README.md.
+[package.metadata.packager]
+product-name = "Ender Backup"
+identifier = "xyz.luisg.ender"
+publisher = "luisg"
+authors = ["luisg"]
+category = "Photography"
+description = "Back up your iPhone's photos and videos to this computer"
+external-binaries = ["binaries/ender-backup"]
+icons = ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+out-dir = "dist"
+
+[package.metadata.packager.nsis]
+installer-icon = "icons/icon.ico"
+header-image = "installer/nsis-header.bmp"
+sidebar-image = "installer/nsis-sidebar.bmp"
+
+[package.metadata.packager.wix]
+template = "installer/main.wxs"
+banner-path = "installer/wix-banner.bmp"
+dialog-image-path = "installer/wix-dialog.bmp"
+
+[package.metadata.packager.deb]
+depends = ["libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0", "libvulkan1"]
+
+# build.yml adds the signing identity here.
+[package.metadata.packager.macos]
+info-plist-path = "Info.plist"
+
+[package.metadata.generate-rpm]
+name = "ender-backup"
+summary = "Back up your iPhone's photos and videos to this computer"
+assets = [
+  { source = "target/release/ender", dest = "/usr/bin/ender", mode = "755" },
+  { source = "binaries/ender-backup-x86_64-unknown-linux-gnu", dest = "/usr/bin/ender-backup", mode = "755" },
+  { source = "installer/ender.desktop", dest = "/usr/share/applications/ender.desktop", mode = "644" },
+  { source = "icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/ender.png", mode = "644" },
+  { source = "icons/icon.png", dest = "/usr/share/icons/hicolor/512x512/apps/ender.png", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+vulkan-loader = "*"
+libwayland-client = "*"

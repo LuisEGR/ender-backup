@@ -4,11 +4,11 @@ The computer side of [Ender](https://ender.luisg.xyz): it receives the photos an
 Ender iPhone app over Wi‑Fi (or Tailscale) and keeps them in a folder on your Mac, Windows or Linux
 computer. No cloud, no account. Download it from https://ender.luisg.xyz.
 
-- **`desktop/`** — Ender Backup, the desktop app (Tauri): a window with the settings page and a
-  tray/menu-bar icon. It bundles the server below. See [desktop/README.md](desktop/README.md).
-- **`server/`** — the engine, a Go CLI (`photo-backup`). Starts an HTTP server announced over
+- **`desktop/`** — Ender Backup, the desktop app (Rust, GPUI): a window with its status and settings,
+  and a tray/menu-bar icon. It bundles the server below. See [desktop/README.md](desktop/README.md).
+- **`server/`** — the engine, a Go CLI (`ender-backup`). Starts an HTTP server announced over
   Bonjour, with a local settings page; stores files in `<dest>` (optionally one subfolder per
-  phone) and keeps a SQLite index (`<dest>/.photo-backup/index.db`) of everything received. It
+  phone) and keeps a SQLite index (`<dest>/.ender-backup-data/index.db`, a hidden folder) of everything received. It
   also runs on its own, e.g. headless on a home server.
 - **`scripts/`** — `service/` runs the server permanently (systemd, Windows login);
   `make-installer-art.py` draws the Windows installer images.
@@ -18,11 +18,11 @@ The Ender iPhone app is not part of this repository.
 ## Server
 
 ```sh
-cd server && go install .                # installs `photo-backup` into $(go env GOPATH)/bin
-# or: go build -o ../bin/photo-backup .  # Windows: -o ../bin/photo-backup.exe
+cd server && go install .                # installs `ender-backup` into $(go env GOPATH)/bin
+# or: go build -o ../bin/ender-backup .  # Windows: -o ../bin/ender-backup.exe
 ```
 
-Run `photo-backup` with no arguments (or double-click it) to start the server and open the
+Run `ender-backup` with no arguments (or double-click it) to start the server and open the
 **settings page** at http://localhost:8765 in your browser. From there you can:
 
 - pick the destination folder with the system folder dialog (Explorer / Finder), or open it;
@@ -36,14 +36,14 @@ token-protected `/api/*` endpoints.
 Headless and scripting use:
 
 ```sh
-photo-backup serve [-dest DIR] [-port 8765] [-name NAME] [-host ADDRS] [-new-token] [-open]
-photo-backup status                      # per-device summary
-photo-backup verify                      # report indexed files missing from disk
+ender-backup serve [-dest DIR] [-port 8765] [-name NAME] [-host ADDRS] [-new-token] [-open]
+ender-backup status                      # per-device summary
+ender-backup verify                      # report indexed files missing from disk
 ```
 
 Settings (folder, port, name, pairing token) live in `config.json` in the user config dir
-(`%AppData%\photo-backup` on Windows, `~/Library/Application Support/photo-backup` on macOS),
-or wherever `PHOTO_BACKUP_CONFIG` points. Command-line flags override them for one run; changes
+(`%AppData%\ender-backup` on Windows, `~/Library/Application Support/ender-backup` on macOS),
+or wherever `ENDER_BACKUP_CONFIG` points. Command-line flags override them for one run; changes
 made on the settings page are saved. The index database lives inside the destination folder, so
 switching folders never mixes backups, and the pairing token is kept, so the phone stays paired.
 
@@ -58,20 +58,20 @@ stays fixed even if the phone is renamed; a second phone with the same name gets
 
 On Windows, allow the binary through the firewall on private networks the first time it runs.
 
-Cross-compile for macOS: `GOOS=darwin GOARCH=arm64 go build -o ../bin/photo-backup-darwin-arm64 .`
+Cross-compile for macOS: `GOOS=darwin GOARCH=arm64 go build -o ../bin/ender-backup-darwin-arm64 .`
 
 ### Running it permanently
 
-- **Linux (systemd user service):** copy the binary to `~/.local/bin/photo-backup`, then
-  `cp scripts/service/photo-backup.service ~/.config/systemd/user/ && systemctl --user enable --now photo-backup`.
+- **Linux (systemd user service):** copy the binary to `~/.local/bin/ender-backup`, then
+  `cp scripts/service/ender-backup.service ~/.config/systemd/user/ && systemctl --user enable --now ender-backup`.
   To keep it running without a login session: `sudo loginctl enable-linger $USER`.
-  Logs: `journalctl --user -u photo-backup -f`.
+  Logs: `journalctl --user -u ender-backup -f`.
 - **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\service\install-windows.ps1` installs to
-  `%LOCALAPPDATA%\photo-backup` and starts it hidden at every login (Startup folder launcher).
-- **macOS:** run `photo-backup` from Terminal, or add it to Login Items.
+  `%LOCALAPPDATA%\ender-backup` and starts it hidden at every login (Startup folder launcher).
+- **macOS:** run `ender-backup` from Terminal, or add it to Login Items.
 
 On a computer without a screen, approve a phone from the terminal (works over SSH):
-`photo-backup approve` (or `photo-backup approve -wait 2m` to wait for the phone). If port 8765 is
+`ender-backup approve` (or `ender-backup approve -wait 2m` to wait for the phone). If port 8765 is
 taken (e.g. by Docker/Rancher Desktop), set another `port` in `config.json`; phones find it via Bonjour.
 
 ## Pairing
@@ -108,6 +108,13 @@ its index and, on macOS, adds a red **Favorite** Finder tag to the backed-up fil
 kept; unfavoriting removes it). This also applies to photos that were already in the folder, so the
 first status check after updating tags everything that matches.
 
+Windows and Linux have no such tags, so there the backup folder gets a **★ Favorites** folder
+(**★ Favoritos** on a Spanish system) with a shortcut (Windows) or symbolic link (Linux) to each
+favorite. The server keeps it in step every 30 seconds: new favorites get a link, unfavorited or
+deleted ones lose theirs, and links follow files that move or are replaced by their compressed
+copy. Shortcuts carry the photo's date and point to their target relatively, so they keep working
+if the drive gets another letter. Anything else put in that folder is left alone.
+
 ## Away from home: Tailscale
 
 With [Tailscale](https://tailscale.com) on the iPhone and the computers, the app works away from
@@ -116,7 +123,7 @@ home too. Bonjour doesn't cross Tailscale, so instead:
 - the app remembers every computer it has seen, with all its addresses (home and Tailscale), and
   when the computer list opens it tries them directly — the ones that answer only over Tailscale
   are marked *via Tailscale*;
-- each server lists the other photo-backup servers on its tailnet (`GET /pair/peers`), found with
+- each server lists the other ender-backup servers on its tailnet (`GET /pair/peers`), found with
   the Tailscale app installed on it (`tailscale status`) and checked on ports 8765–8770; the app
   asks every server it reaches, so a computer it has never seen still shows up.
 

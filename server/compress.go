@@ -230,6 +230,19 @@ type ConversionStats struct {
 	Progress *CompressionProgress `json:"progress,omitempty"`
 }
 
+// add sums two folders' counts (the live run is the first one's).
+func (a ConversionStats) add(b ConversionStats) ConversionStats {
+	a.Converted += b.Converted
+	a.Remaining += b.Remaining
+	a.Failed += b.Failed
+	a.NotSmaller += b.NotSmaller
+	a.KeptFull += b.KeptFull
+	a.Removed += b.Removed
+	a.SavedBytes += b.SavedBytes
+	a.SrcBytes += b.SrcBytes
+	return a
+}
+
 func (s *Store) conversionStats(photos, videos bool) (ConversionStats, error) {
 	var st ConversionStats
 	err := s.db.QueryRow(`SELECT
@@ -541,9 +554,9 @@ func (s *Server) applyCompression(u compressUpdate) CompressSettings {
 	}
 	result := *c
 	s.mu.Unlock()
-	d, release := s.use()
-	d.WakeConverter()
-	release()
+	for _, d := range s.destinations() {
+		d.WakeConverter()
+	}
 	return result
 }
 
@@ -605,7 +618,7 @@ func (s *Server) handleCompression(w http.ResponseWriter, r *http.Request) {
 		}
 		s.events.add("%s set compression %s", deviceLabel(r), state)
 	}
-	d, release := s.use()
+	d, release := s.useDevice(r.Header.Get("X-Device-Id"))
 	defer release()
 	writeJSON(w, s.compressionInfo(d))
 }

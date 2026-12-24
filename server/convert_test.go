@@ -109,12 +109,12 @@ func TestConvertJPEGKeepsExifAndOrientation(t *testing.T) {
 	}
 }
 
-// With PHOTO_BACKUP_TEST_IMAGES set to a folder of real photos, converts each and checks
+// With ENDER_BACKUP_TEST_IMAGES set to a folder of real photos, converts each and checks
 // that date, GPS and camera survive.
 func TestConvertRealPhotos(t *testing.T) {
-	dir := os.Getenv("PHOTO_BACKUP_TEST_IMAGES")
+	dir := os.Getenv("ENDER_BACKUP_TEST_IMAGES")
 	if dir == "" {
-		t.Skip("set PHOTO_BACKUP_TEST_IMAGES to run")
+		t.Skip("set ENDER_BACKUP_TEST_IMAGES to run")
 	}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
@@ -369,9 +369,9 @@ func TestMain(m *testing.M) {
 }
 
 func TestHeifSize(t *testing.T) {
-	dir := os.Getenv("PHOTO_BACKUP_TEST_IMAGES")
+	dir := os.Getenv("ENDER_BACKUP_TEST_IMAGES")
 	if dir == "" {
-		t.Skip("set PHOTO_BACKUP_TEST_IMAGES to run")
+		t.Skip("set ENDER_BACKUP_TEST_IMAGES to run")
 	}
 	f, err := os.Open(filepath.Join(dir, "real.HEIC"))
 	if err != nil {
@@ -431,7 +431,11 @@ func TestNotSmallerCopyIsNotKept(t *testing.T) {
 	e.srv.mu.Unlock()
 	d.StartConverter(e.srv.compressSettings, &e.srv.events)
 	var st ConversionStats
-	waitFor(t, "handled", func() bool { st, _ = d.store.conversionStats(true, false); return st.Remaining == 0 })
+	waitFor(t, "handled", func() bool {
+		// Counted before what remains, so Remaining alone can reach 0 a moment earlier.
+		st, _ = d.store.conversionStats(true, false)
+		return st.Remaining == 0 && st.Converted+st.NotSmaller+st.Failed == 1
+	})
 	if st.NotSmaller != 1 || st.Converted != 0 || st.Failed != 0 {
 		t.Fatalf("stats %+v, want 1 kept as it was", st)
 	}

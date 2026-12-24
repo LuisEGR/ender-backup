@@ -7,13 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
 // Config holds the settings that survive restarts. It lives in the user config
-// dir (or $PHOTO_BACKUP_CONFIG), separate from the destination folder, so
+// dir (or $ENDER_BACKUP_CONFIG), separate from the destination folder, so
 // changing the folder doesn't change the pairing token.
 type Config struct {
 	ID    string `json:"id"` // stable server identity, advertised over Bonjour
@@ -23,6 +24,8 @@ type Config struct {
 	Token string `json:"token"`
 	// DeviceFolders stores each phone's files in <dest>/<device name>/ (default: all in <dest>).
 	DeviceFolders bool `json:"device_folders"`
+	// DeviceDests: phones (by ID) that save to a folder of their own instead of Dest.
+	DeviceDests map[string]string `json:"device_dests,omitempty"`
 	// AlbumFolders saves photos in a folder per album on the phone (nil: on).
 	AlbumFolders *bool `json:"album_folders,omitempty"`
 	// Compression (see compress.go): off by default; AVIF, quality per kind of photo; originals kept.
@@ -36,15 +39,37 @@ type Config struct {
 	Language string `json:"language,omitempty"`
 }
 
+// The settings folder in the user's config folder; earlier versions called it photo-backup.
+const (
+	configDirName       = "ender-backup"
+	legacyConfigDirName = "photo-backup"
+)
+
 func configPath() (string, error) {
-	if p := os.Getenv("PHOTO_BACKUP_CONFIG"); p != "" {
+	if p := os.Getenv("ENDER_BACKUP_CONFIG"); p != "" {
 		return p, nil
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "photo-backup", "config.json"), nil
+	return filepath.Join(settingsDir(dir), "config.json"), nil
+}
+
+// settingsDir is the settings folder in base, moving an earlier version's folder to the
+// new name.
+func settingsDir(base string) string {
+	dir := filepath.Join(base, configDirName)
+	legacy := filepath.Join(base, legacyConfigDirName)
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		if _, err := os.Stat(legacy); err == nil {
+			if err := os.Rename(legacy, dir); err != nil {
+				log.Printf("could not rename %s to %s: %v", legacy, dir, err)
+				return legacy
+			}
+		}
+	}
+	return dir
 }
 
 // LoadConfig reads the config, filling in (and saving) defaults for anything missing.
@@ -116,9 +141,19 @@ func (c *Config) Save(path string) error {
 	return os.Rename(tmp, path)
 }
 
+// defaultDest is the folder used when none is chosen, or while the chosen one's drive is
+// away. Earlier versions called it PhotoBackup; one that exists keeps its backups in use.
 func defaultDest() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Pictures", "PhotoBackup")
+	if legacy := filepath.Join(home, "Pictures", "PhotoBackup"); dirExists(legacy) {
+		return legacy
+	}
+	return filepath.Join(home, "Pictures", "Ender Backup")
+}
+
+func dirExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }
 
 func randomToken() string {

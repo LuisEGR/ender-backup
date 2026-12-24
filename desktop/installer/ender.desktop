@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ender Backup
+Comment=Back up your iPhone's photos and videos to this computer
+Exec=ender
+Icon=ender
+Categories=Graphics;Photography;
+Terminal=false

@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS meta (
 CREATE TABLE IF NOT EXISTS devices (
 	id         TEXT PRIMARY KEY,
 	name       TEXT NOT NULL DEFAULT '',
-	folder     TEXT NOT NULL DEFAULT '' COLLATE NOCASE, -- subfolder of the destination, fixed on first upload
+	folder     TEXT NOT NULL DEFAULT '' COLLATE NOCASE, -- subfolder of the destination, fixed when first needed ("/": the destination itself)
 	first_seen INTEGER NOT NULL,
 	last_seen  INTEGER NOT NULL
 );
@@ -60,6 +60,9 @@ CREATE INDEX IF NOT EXISTS files_sha256 ON files (sha256, size);
 // migrations bring databases created by older versions up to date.
 var migrations = []struct{ table, column, ddl string }{
 	{"files", "created_at", `ALTER TABLE files ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0`},
+	// The phone's last report of its library (JSON, activity.go's phoneLibrary), so the
+	// settings page can show it while the phone is away or after a restart.
+	{"devices", "library", `ALTER TABLE devices ADD COLUMN library TEXT NOT NULL DEFAULT ''`},
 }
 
 func migrate(db *sql.DB) error {
@@ -82,6 +85,20 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	if _, err := db.Exec(scannedSchema); err != nil {
+		return err
+	}
+	if _, err := db.Exec(phoneItemsSchema); err != nil {
+		return err
+	}
+	// Earlier versions gave every phone a subfolder as soon as separate folders were on,
+	// even phones already backing up to the folder itself; those go back to the folder
+	// itself: the oldest file the phone sent (not a match of another phone's earlier one)
+	// isn't in its subfolder.
+	if _, err := db.Exec(`UPDATE devices SET folder = '/' WHERE folder NOT IN ('', '/') AND (
+		SELECT lower(substr(f.rel_path, 1, length(devices.folder) + 1)) <> lower(devices.folder || '/')
+		FROM files f WHERE f.device_id = devices.id
+			AND NOT EXISTS (SELECT 1 FROM files o WHERE o.rel_path = f.rel_path AND o.device_id <> f.device_id AND o.uploaded_at < f.uploaded_at)
+		ORDER BY f.uploaded_at LIMIT 1)`); err != nil {
 		return err
 	}
 	// Columns added to tables that scannedSchema creates.
@@ -158,18 +175,54 @@ func (s *Store) TouchDevice(id, name string) error {
 	return err
 }
 
-// DeviceFolder returns the subfolder a device's files are stored in. It is chosen
-// from the device name on first use and then never changes, so renaming the phone
-// doesn't split its backup. Two devices with the same name get "iPhone", "iPhone (2)".
+// SaveLibrary keeps a phone's last report of its library (JSON).
+func (s *Store) SaveLibrary(id, library string) error {
+	_, err := s.db.Exec(`UPDATE devices SET library = ? WHERE id = ?`, library, id)
+	return err
+}
+
+// DeviceFolder returns the subfolder a device's files are stored in ("" for the folder
+// itself). It is decided the first time it's needed, which is when the phone connects, before
+// it sends anything. A phone with backups already in the folder keeps saving there (it was
+// backing up before separate folders were turned on); a new one gets a folder named after
+// it. The folder then never changes, so renaming the phone doesn't split its backup. Two
+// devices with the same name get "iPhone", "iPhone (2)".
 func (s *Store) DeviceFolder(id, name string) (string, error) {
 	var folder string
 	err := s.db.QueryRow(`SELECT folder FROM devices WHERE id = ?`, id).Scan(&folder)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	if folder != "" {
+	switch folder {
+	case rootFolder:
+		return "", nil
+	case "":
+	default:
 		return folder, nil
 	}
+	var backedUp bool
+	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM files WHERE device_id = ?)`, id).Scan(&backedUp); err != nil {
+		return "", err
+	}
+	if backedUp {
+		folder = rootFolder
+	} else if folder, err = s.freeDeviceFolder(id, name); err != nil {
+		return "", err
+	}
+	now := time.Now().Unix()
+	_, err = s.db.Exec(`INSERT INTO devices (id, name, folder, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET folder = excluded.folder`, id, name, folder, now, now)
+	if folder == rootFolder {
+		folder = ""
+	}
+	return folder, err
+}
+
+// rootFolder in devices.folder: the phone saves in the folder itself, not a subfolder.
+const rootFolder = "/"
+
+// freeDeviceFolder is a folder name for a device that no other device uses.
+func (s *Store) freeDeviceFolder(id, name string) (string, error) {
 	base := sanitizeFilename(name)
 	if base == "" || strings.HasPrefix(base, ".") {
 		base = "device-" + sanitizeFilename(id)
@@ -178,7 +231,7 @@ func (s *Store) DeviceFolder(id, name string) (string, error) {
 		}
 	}
 	for i := 1; ; i++ {
-		folder = base
+		folder := base
 		if i > 1 {
 			folder = fmt.Sprintf("%s (%d)", base, i)
 		}
@@ -187,13 +240,9 @@ func (s *Store) DeviceFolder(id, name string) (string, error) {
 			return "", err
 		}
 		if taken == 0 {
-			break
+			return folder, nil
 		}
 	}
-	now := time.Now().Unix()
-	_, err = s.db.Exec(`INSERT INTO devices (id, name, folder, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET folder = excluded.folder`, id, name, folder, now, now)
-	return folder, err
 }
 
 type FileRecord struct {
@@ -416,6 +465,10 @@ func (s *Store) MarkDeleted(deviceID string, assetIDs []string) error {
 			WHERE device_id = ? AND asset_id = ?`, now, deviceID, id); err != nil {
 			return err
 		}
+		// No longer on the phone: not part of its share on this computer (holdings.go).
+		if _, err := s.db.Exec(`DELETE FROM phone_items WHERE device_id = ? AND asset_id = ?`, deviceID, id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -425,16 +478,18 @@ type DeviceStats struct {
 	LastSeen         time.Time
 	Assets, Deleted  int64
 	Files, Bytes     int64
-	LastBackup       int64 // unix time of the newest file received, 0 if none
+	LastBackup       int64  // unix time of the newest file received, 0 if none
+	Library          string // the phone's last report (SaveLibrary)
 }
 
 func (s *Store) Stats() ([]DeviceStats, error) {
-	rows, err := s.db.Query(`SELECT d.id, d.name, d.folder, d.last_seen,
+	rows, err := s.db.Query(`SELECT d.id, d.name, CASE d.folder WHEN '/' THEN '' ELSE d.folder END, d.last_seen,
 		(SELECT COUNT(*) FROM assets a WHERE a.device_id = d.id AND a.completed_at IS NOT NULL),
 		(SELECT COUNT(*) FROM assets a WHERE a.device_id = d.id AND a.deleted_from_device_at IS NOT NULL),
 		(SELECT COUNT(*) FROM files f WHERE f.device_id = d.id),
 		(SELECT COALESCE(SUM(size), 0) FROM files f WHERE f.device_id = d.id),
-		(SELECT COALESCE(MAX(uploaded_at), 0) FROM files f WHERE f.device_id = d.id)
+		(SELECT COALESCE(MAX(uploaded_at), 0) FROM files f WHERE f.device_id = d.id),
+		d.library
 		FROM devices d ORDER BY d.last_seen DESC`)
 	if err != nil {
 		return nil, err
@@ -444,7 +499,8 @@ func (s *Store) Stats() ([]DeviceStats, error) {
 	for rows.Next() {
 		var d DeviceStats
 		var last int64
-		if err := rows.Scan(&d.ID, &d.Name, &d.Folder, &last, &d.Assets, &d.Deleted, &d.Files, &d.Bytes, &d.LastBackup); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Folder, &last, &d.Assets, &d.Deleted, &d.Files, &d.Bytes, &d.LastBackup,
+			&d.Library); err != nil {
 			return nil, err
 		}
 		d.LastSeen = time.Unix(last, 0)

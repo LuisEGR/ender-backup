@@ -140,6 +140,11 @@
   select { background-color: var(--panel); background-image: linear-gradient(var(--field), var(--field)); }
   option { background-color: var(--panel); color: var(--ink); }
   .pathrow { display: flex; gap: 6px; }
+  #phoneFolders { contain: inline-size; } /* long paths are cut, not widening the column */
+  .phonedest .grow { min-width: 0; }
+  /* Cut at the start: the folder's own name, at the end, is what tells them apart. */
+  .phonedest .tail { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+  .phonedest .hint.warn { color: var(--warn); }
   .pathrow input { flex: 1; }
   .inline-name { width: 50%; text-align: right; }
 
@@ -181,7 +186,7 @@
   .ov .col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
   /* The jar (as on the iPhone): how much space the smaller copies save, with a sprig and a mushroom. */
-  .duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 14px; align-items: stretch; }
+  .duo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: stretch; }
   .jarcard { display: flex; flex-direction: column; }
   .jarwrap { position: relative; width: 150px; height: 150px; margin: 22px auto 14px; }
   .jar {
@@ -211,7 +216,7 @@
   .side .grove { position: relative; height: 60px; margin: auto 14px 0; }
   .side .grove .sprig { left: 2px; bottom: 0; width: 36px; height: 50px; }
   .side .grove .mushroom { left: 30px; right: auto; bottom: 0; }
-  .phones .list { max-height: 260px; }
+  .phones .list { max-height: 640px; }
   .ov .panel { display: flex; flex-direction: column; }
   .lib .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 10px 14px 4px; }
   .tile { display: flex; gap: 10px; align-items: flex-start; }
@@ -242,6 +247,25 @@
   .phone .meter { grid-row: span 2; }
   .phone .meter .bar { margin: 0 0 3px; }
   .phone .meter .small { display: flex; justify-content: space-between; }
+
+  /* Each phone: a jar with how much of it is backed up, and its photos and videos. */
+  .phone.card { grid-template-columns: 104px minmax(0, 1fr); gap: 0 18px; padding: 16px 18px; align-items: center; }
+  .phone .pjar { position: relative; width: 92px; height: 92px; margin: 6px; }
+  .phone .pjar .jar { box-shadow: 0 0 0 4px var(--jar-rim), 0 0 0 5px var(--jar-edge), 0 8px 16px rgba(79, 56, 37, .12); }
+  .phone .pjar .jar .text { padding-top: 2px; }
+  .phone .pjar .jar .text strong { font-size: 24px; letter-spacing: -1px; }
+  .phone .pjar .jar .text span { font-size: 10.5px; margin-top: 1px; }
+  .phone.uploading .pjar .jar { box-shadow: 0 0 0 4px var(--jar-rim), 0 0 0 5px var(--accent), 0 8px 16px rgba(79, 56, 37, .12); }
+  .phone .pbody { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .phone .counts { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .phone .counts th { font-weight: 500; color: var(--muted); font-size: 11px; text-align: right; padding: 0 0 3px 8px; white-space: nowrap; }
+  .phone .counts td { text-align: right; padding: 3px 0 3px 8px; border-top: 1px solid var(--line); white-space: nowrap; }
+  .phone .counts th:first-child, .phone .counts td:first-child { text-align: left; padding-left: 0; }
+  .phone .counts td:first-child { color: var(--muted); }
+  .phone .counts td:first-child .i { width: 14px; height: 14px; vertical-align: -2px; margin-right: 5px; }
+  .phone .counts td.strong { font-weight: 600; }
+  .phone .counts td { vertical-align: top; }
+  .phone .counts .sz { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
 
   .phones .more { display: block; width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: var(--muted); padding: 8px 14px; text-align: left; cursor: pointer; font-size: 12px; }
   .phones .more:hover { color: var(--ink); background: var(--fill); }
@@ -352,16 +376,6 @@
           <div class="list scroll" id="devices" data-dyn></div>
         </div>
         <div class="duo">
-          <div class="panel jarcard">
-            <h2>Space saved</h2>
-            <div class="jarwrap">
-              <div class="jar" id="jar"><div class="liquid" id="jarLiquid"></div>
-                <div class="text"><strong id="jarPct">—</strong><span id="jarSub">smaller</span></div></div>
-              <svg class="sprig" viewBox="0 0 60 90" aria-hidden="true"><path class="stem" d="M34 84Q19 50 24 10"/><path class="leaf" d="M26 62Q1 59 5 38Q24 39 26 62M23 40Q3 32 11 15Q27 20 23 40M27 64Q48 64 51 42Q29 42 27 64M23 38Q45 30 39 12Q22 17 23 38"/></svg>
-              <svg class="mushroom" viewBox="0 0 50 55" aria-hidden="true"><path class="mstem" d="M22 48l2-24h10l3 24Z"/><path class="cap" d="M8 27Q11 6 28 6Q43 7 47 27Q28 33 8 27"/><ellipse class="spot" cx="19" cy="19" rx="4" ry="3"/><ellipse class="spot" cx="33" cy="13" rx="3" ry="2"/></svg>
-            </div>
-            <p class="muted small note" id="jarNote"></p>
-          </div>
           <div class="panel recent">
             <h2>Recently backed up</h2>
             <div class="list scroll" id="recent" data-dyn></div>
@@ -416,8 +430,10 @@
                 <button class="btn" id="choose">Choose…</button>
                 <button class="btn" id="openFolder">Open</button>
               </div>
+              <span class="hint">New phones save here. Each phone below can have a folder of its own.</span>
               <span class="hint" id="indexStatus"></span>
             </div>
+            <div id="phoneFolders" data-dyn></div>
             <label class="row">
               <span class="grow"><span class="title">Separate folder for each phone</span>
                 <span class="hint">Off: everything goes straight into the folder above.</span></span>
@@ -567,6 +583,14 @@ const STRINGS = {
     "Choose…": "Elegir…",
     "Open": "Abrir",
     "Separate folder for each phone": "Una carpeta para cada teléfono",
+    "New phones save here. Each phone below can have a folder of its own.": "Los teléfonos nuevos guardan aquí. Cada teléfono de abajo puede tener su propia carpeta.",
+    "Default folder": "Carpeta predeterminada",
+    "Own folder": "Carpeta propia",
+    "Change…": "Cambiar…",
+    "Use default": "Usar la predeterminada",
+    "Choose the folder for {name} in the window that just opened…": "Elige la carpeta de {name} en la ventana que se acaba de abrir…",
+    "{name} now saves to its own folder. It will check again what's backed up there.": "{name} ahora guarda en su propia carpeta. Revisará de nuevo qué está respaldado ahí.",
+    "{name} now saves to the default folder.": "{name} ahora guarda en la carpeta predeterminada.",
     "Off: everything goes straight into the folder above.": "Desactivado: todo va directamente a la carpeta de arriba.",
     "Folder for each album": "Una carpeta para cada álbum",
     "Photos in an album (e.g. WhatsApp) go in a folder named after it; a photo in several albums is hard-linked into each.": "Las fotos de un álbum (p. ej. WhatsApp) van a una carpeta con su nombre; una foto que está en varios álbumes se enlaza en cada uno.",
@@ -646,6 +670,13 @@ const STRINGS = {
     "Receiving {name}": "Recibiendo {name}",
     "{n} this session": "{n} en esta sesión",
     "{n} backed up · {size} · last backup {when}": "{n} respaldados · {size} · último respaldo {when}",
+    "{size} on this computer": "{size} en esta computadora",
+    "last backup {when}": "último respaldo {when}",
+    "On the phone": "En el teléfono",
+    "Backed up": "Respaldados",
+    "Compressed": "Comprimidos",
+    "backed up": "respaldado",
+    "not checked": "sin revisar",
     "{n} deleted on phone": "{n} borrados en el teléfono",
     "{n} items": "{n} elementos",
     "All backed up": "Todo respaldado",
@@ -888,7 +919,7 @@ async function refresh() {
   renderRequests(s.pair_requests || []);
 
   overview(s);
-  jarAndRecent(s);
+  recentFiles(s);
   settingsInfo(s);
 
   if (s.pair_url !== lastPair) {
@@ -902,18 +933,8 @@ async function refresh() {
   if (newest !== lastSeq) { lastSeq = newest; events = s.events; renderLogs(); }
 }
 
-// The "Space saved" jar and the newest files received.
-function jarAndRecent(s) {
-  const cv = s.conversion || {};
-  const frac = cv.src_bytes ? Math.min(1, cv.saved_bytes / cv.src_bytes) : 0;
-  $("jarLiquid").style.height = `${Math.round(frac * 100)}%`;
-  $("jarLiquid").hidden = frac === 0; // no surface showing at the bottom of an empty jar
-  $("jar").classList.toggle("wet", frac >= 0.55); // the text sits on the liquid
-  $("jarPct").textContent = cv.converted ? `${Math.round(frac * 100)}%` : "—";
-  $("jarSub").textContent = cv.converted ? t("smaller") : t("no copies yet");
-  $("jarNote").textContent = cv.converted
-    ? t("{saved} saved by smaller copies of {total}", { saved: fmtBytes(cv.saved_bytes), total: fmtBytes(cv.src_bytes) })
-    : t("Turn on compression in Settings to keep smaller copies.");
+// The newest files received.
+function recentFiles(s) {
   const recent = s.recent || [];
   setHTML($("recent"), recent.length ? recent.map((f) => {
     const video = /\.(mov|mp4|m4v|3gp|avi|mkv)$/i.test(f.name);
@@ -1001,7 +1022,7 @@ function overview(s) {
 
   // Phones: one compact row each; phones with nothing backed up that aren't connected
   // fold into "N more".
-  const quiet = (d) => !d.assets && (d.state || "away") === "away";
+  const quiet = (d) => !d.assets && !d.library_total && !d.phone && (d.state || "away") === "away";
   const shown = showAllPhones ? s.devices : s.devices.filter((d) => !quiet(d));
   const hiddenCount = s.devices.length - shown.length;
   const html = s.devices.length === 0
@@ -1015,25 +1036,78 @@ function overview(s) {
         let line2;
         if (st === "uploading") line2 = t("Receiving {name}", { name: `<span class="mono">${esc(d.current || "")}</span>` }) +
           (speed ? ` · ${fmtBytes(speed)}/s` : "") + (d.session_items ? ` · ${t("{n} this session", { n: num(d.session_items) })}` : "");
-        else line2 = t("{n} backed up · {size} · last backup {when}", { n: num(d.assets), size: esc(d.size), when: ago(d.last_backup) }) +
+        // What the computer holds of this phone (whoever sent it); its own last upload, if any.
+        else line2 = t("{size} on this computer", { size: fmtBytes((d.photo_bytes || 0) + (d.video_bytes || 0)) }) +
+          (d.last_backup ? ` · ${t("last backup {when}", { when: ago(d.last_backup) })}` : "") +
           (d.deleted ? ` · ${t("{n} deleted on phone", { n: num(d.deleted) })}` : "");
-        let meter = `<div class="meter muted small" style="text-align:right">${t("{n} items", { n: num(d.assets) })}</div>`;
-        if (d.library_total) {
-          const left = d.library_total - d.library_done;
-          meter = `<div class="meter"><div class="bar ${left === 0 ? "ok" : ""} ${st === "uploading" ? "live" : ""}"><span style="width:${(100 * d.library_done / d.library_total).toFixed(1)}%"></span></div>
-            <div class="small muted"><span>${left === 0 ? t("All backed up") : t("{n} left", { n: num(left) })}</span><span>${Math.floor(100 * d.library_done / d.library_total)}%</span></div></div>`;
-        }
-        const icon = st === "uploading" ? '<svg class="i bounce"><use href="#i-up"/></svg>' : '<svg class="i"><use href="#i-phone"/></svg>';
-        return `<div class="phone ${st}"><span class="ic">${icon}</span>
-          <div class="row1"><span class="name ellipsis">${esc(d.name || "iPhone")}</span>${label}</div>
-          ${meter}
-          <div class="muted small ellipsis">${line2}</div></div>`;
+        // The jar: share of the phone's library on this computer, by size like the jar in the
+        // app. "Done" is what this computer holds of the phone, so it rises with each file of a
+        // backup in progress (by count from app versions that don't send sizes).
+        const ph = d.phone || {};
+        const totalBytes = (ph.photo_bytes ?? 0) + (ph.video_bytes ?? 0);
+        const bySize = totalBytes > 0;
+        const known = bySize || d.library_total > 0;
+        // (plus the file arriving now, as the app counts it while sending)
+        const done = bySize ? (d.photo_bytes || 0) + (d.video_bytes || 0) + (d.receiving_bytes || 0) : d.library_done;
+        const total = bySize ? totalBytes : d.library_total;
+        const frac = known ? Math.min(1, done / total) : 0;
+        // Rounded like the apps: 100% only when everything is there, 0% only when nothing is.
+        const pct = known ? (done >= total ? 100 : done <= 0 ? 0 : Math.min(99, Math.max(1, Math.round(100 * frac)))) : null;
+        const jar = `<div class="pjar"><div class="jar ${frac >= 0.55 ? "wet" : ""}">
+            <div class="liquid" style="height:${Math.round(frac * 100)}%" ${frac === 0 ? "hidden" : ""}></div>
+            <div class="text"><strong>${pct === null ? "—" : pct + "%"}</strong><span>${pct === null ? t("not checked") : t("backed up")}</span></div></div></div>`;
+        // A count with its size underneath ("—" when the phone hasn't said).
+        const cell = (n, bytes, strong) => `<td${strong ? ' class="strong"' : ""}>${n == null ? "—" : num(n)}` +
+          `<span class="sz">${bytes == null ? "&nbsp;" : fmtBytes(bytes)}</span></td>`;
+        const counts = `<table class="counts"><thead><tr><th></th><th>${t("On the phone")}</th><th>${t("Backed up")}</th><th>${t("Compressed")}</th></tr></thead><tbody>
+            <tr><td><svg class="i"><use href="#i-photo"/></svg>${t("Photos")}</td>${cell(ph.photos, ph.photo_bytes)}${cell(d.photos, d.photo_bytes, true)}${cell(d.compressed_photos, d.compressed_photo_bytes)}</tr>
+            <tr><td><svg class="i"><use href="#i-video"/></svg>${t("Videos")}</td>${cell(ph.videos, ph.video_bytes)}${cell(d.videos, d.video_bytes, true)}${cell(d.compressed_videos, d.compressed_video_bytes)}</tr>
+          </tbody></table>`;
+        return `<div class="phone card ${st}">${jar}
+          <div class="pbody"><div class="row1"><span class="name ellipsis">${esc(d.name || "iPhone")}</span>${label}</div>
+          ${counts}
+          <div class="muted small ellipsis">${line2}</div></div></div>`;
       }).join("") + (hiddenCount ? `<button class="more" id="morePhones">${t("{n} more with nothing backed up", { n: num(hiddenCount) })}</button>`
         : showAllPhones && s.devices.some(quiet) ? `<button class="more" id="morePhones">${t("Show fewer")}</button>` : "");
   setHTML($("devices"), html);
 }
 
+// Each phone's folder: the default one, or its own.
+function phoneFolders(s) {
+  const rows = s.devices.filter((d) => d.assets || d.own_dest || (d.state || "away") !== "away").map((d) => `
+    <div class="row phonedest">
+      <span class="grow"><span class="title ellipsis">${esc(d.name || "iPhone")}</span>
+        ${d.own_dest ? "" : `<span class="hint">${t("Default folder")}</span>`}
+        <span class="hint mono tail" title="${esc(d.dest)}">&lrm;${esc(d.dest)}&lrm;</span>
+        ${d.dest_warning ? `<span class="hint warn">${esc(t(d.dest_warning))}</span>` : ""}</span>
+      <button class="btn" data-pick="${esc(d.id)}" data-name="${esc(d.name || "iPhone")}" data-dest="${esc(d.dest)}">${t("Change…")}</button>
+      ${d.own_dest ? `<button class="btn" data-default="${esc(d.id)}" data-name="${esc(d.name || "iPhone")}">${t("Use default")}</button>` : ""}
+    </div>`).join("");
+  setHTML($("phoneFolders"), rows);
+}
+$("phoneFolders").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const name = b.dataset.name;
+  b.disabled = true;
+  try {
+    if (b.dataset.pick) {
+      say(t("Choose the folder for {name} in the window that just opened…", { name }));
+      const r = await post("/ui/pick-folder", { start: b.dataset.dest });
+      if (r.cancelled) { say(""); return; }
+      await post("/ui/device-folder", { id: b.dataset.pick, dest: r.path });
+      say(t("{name} now saves to its own folder. It will check again what's backed up there.", { name }));
+    } else {
+      await post("/ui/device-folder", { id: b.dataset.default, dest: "" });
+      say(t("{name} now saves to the default folder.", { name }));
+    }
+    refresh();
+  } catch (err) { say(err.message, true); }
+  finally { b.disabled = false; }
+});
+
 function settingsInfo(s) {
+  phoneFolders(s);
   $("videoReason").textContent = s.video_reason ? t(s.video_reason) : "";
   $("videoReasonRow").hidden = !s.video_reason;
   const cv = s.conversion || {};

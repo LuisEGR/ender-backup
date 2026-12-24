@@ -1,4 +1,4 @@
-node_modules/
-src-tauri/target/
-src-tauri/binaries/
-src-tauri/gen/
+target/
+binaries/
+dist/
+installers/

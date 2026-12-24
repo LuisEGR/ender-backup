@@ -508,7 +508,7 @@ func sampleRate(ctx context.Context, t videoTools, src string, in videoProbe, en
 	if d < 4 {
 		return 0, nil
 	}
-	work, err := os.MkdirTemp("", "photo-backup-sample-")
+	work, err := os.MkdirTemp("", "ender-backup-sample-")
 	if err != nil {
 		return 0, err
 	}
@@ -538,7 +538,7 @@ func searchCRF(ctx context.Context, t videoTools, src string, in videoProbe, enc
 	for _, sg := range segs {
 		rates.secs += sg.length
 	}
-	work, err := os.MkdirTemp("", "photo-backup-crf-")
+	work, err := os.MkdirTemp("", "ender-backup-crf-")
 	if err != nil {
 		return 0, 0, err
 	}

@@ -8,8 +8,8 @@ import (
 )
 
 // For testing slow networks (e.g. background uploads in the Simulator, where everything
-// is local and instant): PHOTO_BACKUP_THROTTLE_KBPS limits how fast uploads are read.
-var throttleKBps, _ = strconv.Atoi(os.Getenv("PHOTO_BACKUP_THROTTLE_KBPS"))
+// is local and instant): ENDER_BACKUP_THROTTLE_KBPS limits how fast uploads are read.
+var throttleKBps, _ = strconv.Atoi(os.Getenv("ENDER_BACKUP_THROTTLE_KBPS"))
 
 func throttled(r io.Reader) io.Reader {
 	if throttleKBps <= 0 {
