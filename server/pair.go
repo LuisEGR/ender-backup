@@ -119,7 +119,7 @@ func (s *Server) handlePairRequest(w http.ResponseWriter, r *http.Request) {
 	s.pairs.mu.Unlock()
 
 	s.events.add("%s wants to pair — approve it on this computer", name)
-	if s.nativeDialogs {
+	if s.nativeDialogs && !s.desktopAppWatching() {
 		ctx, cancel := context.WithTimeout(context.Background(), pairRequestTTL)
 		pr.closeDialog = cancel
 		go s.askNatively(ctx, pr.ID, name)
@@ -141,6 +141,21 @@ func (s *Server) askNatively(ctx context.Context, id, deviceName string) {
 		return
 	}
 	s.decidePair(id, approve)
+}
+
+// desktopAppWatching reports whether the desktop app is asking for pairing requests (it
+// shows them in a window of its own, so the system dialog isn't needed).
+func (s *Server) desktopAppWatching() bool {
+	return time.Since(time.Unix(0, s.desktopSeen.Load())) < 5*time.Second
+}
+
+// handlePendingPairs lists the requests waiting for an answer; the desktop app asks every
+// second (with ?desktop=1) and opens a window for each new one.
+func (s *Server) handlePendingPairs(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("desktop") == "1" {
+		s.desktopSeen.Store(time.Now().UnixNano())
+	}
+	writeJSON(w, map[string]any{"requests": s.pairs.pending(), "language": s.language()})
 }
 
 func (s *Server) handlePairStatus(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +260,7 @@ func bonjourInstance(name string) string {
 		name = name[:63]
 	}
 	if name == "" {
-		name = "photo-backup"
+		name = "ender-backup"
 	}
 	return name
 }

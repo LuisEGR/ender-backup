@@ -1,9 +1,9 @@
 # Ender for desktop (Tauri)
 
-The photo-backup server as a desktop app: a window with the settings page and a tray/menu-bar icon.
+The ender-backup server as a desktop app: a window with the settings page and a tray/menu-bar icon.
 
 - The Go server (`../server`) is bundled as a Tauri sidecar and started with `serve -desktop`.
-  It prints `PHOTO_BACKUP_URL=…` and the window opens that page. If a server is already
+  It prints `ENDER_BACKUP_URL=…` and the window opens that page. If a server is already
   running on the configured port (e.g. the one `scripts/service` installs), the window shows
   that one instead of starting a second.
 - Closing the window keeps Ender in the tray so phones can keep backing up; **Quit Ender** in

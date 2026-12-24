@@ -1,4 +1,4 @@
-module photo-backup
+module ender-backup
 
 go 1.26.3
 

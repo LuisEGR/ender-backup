@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ender Backup</title>
+<script>
+  try { if (localStorage.getItem("theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch {}
+</script>
+<style>
+  /* The pairing request, in a small window of the desktop app (main.rs). Same palette as the settings page. */
+  :root {
+    color-scheme: light;
+    --bg: #FAF3E5; --panel: #FFFCF4; --ink: #362A23; --muted: #827563; --line: #EDE3D1;
+    --tint: #F6E3D6; --accent: #BB4639; --dot: #C94B3C; --button: #536448; --button-ink: #FFF9ED; --fill: rgba(130, 117, 99, .1);
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #171F20; --panel: #24302F; --ink: #F5EDDF; --muted: #ADB5A7; --line: #2E3B39;
+    --tint: rgba(239, 145, 121, .14); --accent: #EF9179; --dot: #EF9179; --button: #B5CBA1; --button-ink: #192B25; --fill: rgba(173, 181, 167, .14);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background: var(--bg); color: var(--ink); user-select: none;
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    display: flex; flex-direction: column; padding: 22px 24px 20px;
+  }
+  .head { display: flex; align-items: center; gap: 14px; }
+  .ic { width: 52px; height: 52px; border-radius: 14px; background: var(--tint); color: var(--accent); display: grid; place-items: center; flex: none; }
+  .ic svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+  h1 { font-size: 17px; font-weight: 700; margin: 0; line-height: 1.3; overflow-wrap: anywhere; }
+  .mark { height: 15px; color: var(--muted); display: block; margin-bottom: 4px; }
+  .mark circle { fill: var(--dot); }
+  p { color: var(--muted); margin: 16px 0 0; flex: 1; }
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+  button {
+    font: inherit; font-weight: 600; border-radius: 9px; padding: 9px 18px; cursor: pointer; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink);
+  }
+  button:hover { background: var(--fill); }
+  button.primary { background: var(--button); border-color: var(--button); color: var(--button-ink); }
+  button.primary:hover { filter: brightness(1.06); background: var(--button); }
+  button:disabled { opacity: .6; cursor: default; }
+  .done { text-align: center; justify-content: center; align-items: center; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <span class="ic"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span>
+    <div>
+      <svg class="mark" viewBox="0 -18 326 89" aria-label="ender."><g fill="currentColor" fill-rule="evenodd"><path d="M60 38C60 20 48 8 30 8C12 8 0 21 0 39C0 58 13 70 31 70C43 70 53 66 60 58L44 49C39 55 22 55 20 43H60ZM20 31C22 20 38 20 41 31Z"/><path d="M65 69V37C65 18 77 8 95 8C113 8 125 18 125 37V69H105V38C105 30 102 26 95 26C88 26 85 30 85 38V69Z"/><path d="M174 -18H194V39C194 58 181 70 163 70C144 70 131 58 131 39C131 21 143 8 161 8C166 8 170 9 174 12ZM151 39C151 47 155 52 163 52C171 52 175 47 175 39C175 31 171 26 163 26C155 26 151 31 151 39Z"/><path transform="translate(200 0)" d="M60 38C60 20 48 8 30 8C12 8 0 21 0 39C0 58 13 70 31 70C43 70 53 66 60 58L44 49C39 55 22 55 20 43H60ZM20 31C22 20 38 20 41 31Z"/><path d="M265 69V38C265 17 278 8 299 8V27C289 27 285 31 285 41V69Z"/></g><circle cx="314" cy="59" r="12"/></svg>
+      <h1 id="title">A phone wants to pair</h1>
+    </div>
+  </div>
+  <p id="note">Only approve if you just tapped this computer in the Ender app.</p>
+  <div class="buttons">
+    <button id="deny">Deny</button>
+    <button id="approve" class="primary">Approve</button>
+  </div>
+<script>
+const STRINGS = {
+  es: {
+    "A phone wants to pair": "Un teléfono quiere vincularse",
+    "“{name}” wants to pair with this computer": "“{name}” quiere vincularse con esta computadora",
+    "Only approve if you just tapped this computer in the Ender app.": "Aprueba solo si acabas de tocar esta computadora en la app Ender.",
+    "Deny": "Rechazar",
+    "Approve": "Aprobar",
+    "Paired with {name}": "Vinculado con {name}",
+    "Request denied": "Solicitud rechazada",
+    "This request has expired.": "Esta solicitud ya expiró.",
+  },
+};
+const $ = (id) => document.getElementById(id);
+const id = new URLSearchParams(location.search).get("id");
+let lang = "en";
+const t = (s, v = {}) => ((STRINGS[lang] || {})[s] || s).replace(/\{(\w+)\}/g, (_, k) => v[k] ?? "");
+
+async function load() {
+  const r = await (await fetch("/ui/pair/pending", { cache: "no-store" })).json();
+  lang = r.language || "en";
+  document.documentElement.lang = lang;
+  for (const el of [$("note"), $("deny"), $("approve")]) el.textContent = t(el.textContent);
+  const req = (r.requests || []).find((x) => x.id === id);
+  $("title").textContent = req ? t("“{name}” wants to pair with this computer", { name: req.device_name }) : t("A phone wants to pair");
+  if (!req) finish(t("This request has expired."));
+  return req;
+}
+function finish(text) {
+  $("title").textContent = text;
+  $("note").textContent = "";
+  for (const b of document.querySelectorAll("button")) b.disabled = true;
+}
+async function decide(approve) {
+  for (const b of document.querySelectorAll("button")) b.disabled = true;
+  const r = await fetch(approve ? "/ui/pair/approve" : "/ui/pair/deny", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }),
+  });
+  const req = await loadName;
+  if (!r.ok) return finish(t("This request has expired."));
+  finish(approve ? t("Paired with {name}", { name: req ? req.device_name : "" }) : t("Request denied"));
+  // The app closes this window once the request is answered.
+}
+const loadName = load();
+$("approve").addEventListener("click", () => decide(true));
+$("deny").addEventListener("click", () => decide(false));
+</script>
+</body>
+</html>

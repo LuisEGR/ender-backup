@@ -1,4 +1,4 @@
-// photo-backup receives photos and videos from the iPhone app over the local
+// ender-backup receives photos and videos from the iPhone app over the local
 // network and keeps a SQLite index of what has been safely stored.
 package main
 
@@ -19,16 +19,16 @@ import (
 )
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `photo-backup â€” wireless iPhone photo/video backup
+	fmt.Fprintf(os.Stderr, `ender-backup â€” wireless iPhone photo/video backup
 
 Usage:
-  photo-backup                  start the server and open the settings page in the browser
-  photo-backup serve  [flags]   start the server (headless; settings page still at http://localhost:<port>)
-  photo-backup status [flags]   show what has been backed up per device
-  photo-backup verify [flags]   check that every indexed file is still on disk
-  photo-backup approve [-yes]   approve phones waiting to pair (for computers without a screen, e.g. over SSH)
+  ender-backup                  start the server and open the settings page in the browser
+  ender-backup serve  [flags]   start the server (headless; settings page still at http://localhost:<port>)
+  ender-backup status [flags]   show what has been backed up per device
+  ender-backup verify [flags]   check that every indexed file is still on disk
+  ender-backup approve [-yes]   approve phones waiting to pair (for computers without a screen, e.g. over SSH)
 
-Settings are saved in the config file (see "photo-backup serve -h"); flags override them for one run.
+Settings are saved in the config file (see "ender-backup serve -h"); flags override them for one run.
 `)
 }
 
@@ -91,10 +91,10 @@ func runServe(args []string) error {
 	name := fs.String("name", cfg.Name, "name shown in the app")
 	deviceFolders := fs.Bool("device-folders", cfg.DeviceFolders, "store each phone's files in its own subfolder")
 	open := fs.Bool("open", false, "open the settings page in the browser")
-	desktop := fs.Bool("desktop", false, "run inside the desktop app: print the settings URL as PHOTO_BACKUP_URL=â€¦ (and only that if one is already running)")
+	desktop := fs.Bool("desktop", false, "run inside the desktop app: print the settings URL as ENDER_BACKUP_URL=â€¦ (and only that if one is already running)")
 	noDialogs := fs.Bool("no-dialogs", false, "approve pairing only on the settings page, without desktop dialogs")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: photo-backup serve [flags]\n\nConfig file: %s\n\n", cfgPath)
+		fmt.Fprintf(fs.Output(), "Usage: ender-backup serve [flags]\n\nConfig file: %s\n\n", cfgPath)
 		fs.PrintDefaults()
 	}
 	fs.Parse(args)
@@ -112,11 +112,11 @@ func runServe(args []string) error {
 		// Launched again while already running: just show the existing instance.
 		if *desktop && alreadyRunning(*port) {
 			// The desktop app shows the server that's already running (e.g. started at login).
-			fmt.Printf("PHOTO_BACKUP_URL=%s\nPHOTO_BACKUP_ALREADY_RUNNING=1\n", settingsURL)
+			fmt.Printf("ENDER_BACKUP_URL=%s\nENDER_BACKUP_ALREADY_RUNNING=1\n", settingsURL)
 			return nil
 		}
 		if *open && alreadyRunning(*port) {
-			fmt.Printf("photo-backup is already running â€” opening %s\n", settingsURL)
+			fmt.Printf("ender-backup is already running â€” opening %s\n", settingsURL)
 			return openBrowser(settingsURL)
 		}
 		return err
@@ -142,6 +142,12 @@ func runServe(args []string) error {
 	srv.compress = cfg.Compression()
 	d.StartConverter(srv.compressSettings, &srv.events)
 	d.StartWatching(30 * time.Second)
+	for dev, root := range cfg.DeviceDests {
+		if err := srv.SetDeviceDestination(dev, root); err != nil {
+			srv.events.add("Warning: can't use %s for a phone (%v); it saves to %s", root, err, d.root)
+		}
+	}
+	srv.gatherAll() // files earlier versions put in a subfolder by mistake
 	srv.nativeDialogs = !*noDialogs
 	srv.cfgPath, srv.port = cfgPath, *port
 	srv.hosts = localAddresses()
@@ -178,7 +184,7 @@ func runServe(args []string) error {
 	}
 	fmt.Printf("  Settings:   %s\n\n", settingsURL)
 	if *desktop {
-		fmt.Printf("PHOTO_BACKUP_URL=%s\n", settingsURL) // read by the desktop app
+		fmt.Printf("ENDER_BACKUP_URL=%s\n", settingsURL) // read by the desktop app
 	}
 
 	if *open {

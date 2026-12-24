@@ -1,14 +1,16 @@
-// Ender for the desktop: runs the photo-backup server (bundled as a "sidecar") and shows its
+// Ender for the desktop: runs the ender-backup server (bundled as a "sidecar") and shows its
 // settings page in a window, with a tray icon. Closing the window keeps Ender running in
 // the tray so phones can keep backing up; "Quit Ender" stops the server too. If a server is
 // already running (started some other way), the window just shows that one.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::HashSet;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
@@ -30,9 +32,14 @@ fn config_language() -> String {
     } else {
         std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()))
     };
-    let path = std::env::var("PHOTO_BACKUP_CONFIG").unwrap_or_else(|_| format!("{dir}/photo-backup/config.json"));
-    std::fs::read_to_string(path)
-        .ok()
+    // The server moves an earlier version's photo-backup folder to ender-backup when it starts.
+    let paths = match std::env::var("ENDER_BACKUP_CONFIG") {
+        Ok(p) => vec![p],
+        Err(_) => vec![format!("{dir}/ender-backup/config.json"), format!("{dir}/photo-backup/config.json")],
+    };
+    paths
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v.get("language").and_then(|l| l.as_str()).map(String::from))
         .unwrap_or_default()
@@ -57,6 +64,71 @@ fn tr(lang: &str, en: &'static str) -> &'static str {
 
 /// The server process this app started (None if one was already running).
 struct Server(Mutex<Option<CommandChild>>);
+
+/// The settings page's address ("http://localhost:8765/"), once the server has said it.
+struct ServerUrl(Mutex<Option<String>>);
+
+/// Shows each phone's pairing request in a small window of its own (the server's
+/// /ui/pair-dialog page), instead of the system dialog the server would show without this
+/// app; closes it once the request is answered, here or on the settings page.
+fn watch_pairing(app: AppHandle) {
+    std::thread::spawn(move || {
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
+        let mut shown: HashSet<String> = HashSet::new();
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let Some(base) = app.state::<ServerUrl>().0.lock().unwrap().clone() else { continue };
+            // Asking with desktop=1 also tells the server this app shows the requests.
+            let Ok(text) = agent.get(&format!("{base}ui/pair/pending?desktop=1")).call().and_then(|r| Ok(r.into_string()?))
+            else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+            let pending: Vec<String> = v["requests"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|r| r["id"].as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            for id in &pending {
+                // Hex IDs from the server; a closed window isn't opened again (the request
+                // still shows on the settings page).
+                if id.chars().all(|c| c.is_ascii_hexdigit()) && shown.insert(id.clone()) {
+                    open_pair_window(&app, &base, id);
+                }
+            }
+            shown.retain(|id| {
+                if pending.contains(id) {
+                    return true;
+                }
+                // Answered or expired: leave "Paired with…" up for a moment, then close.
+                let (app, label) = (app.clone(), format!("pair-{id}"));
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    if let Some(w) = app.get_webview_window(&label) {
+                        let _ = w.close();
+                    }
+                });
+                false
+            });
+        }
+    });
+}
+
+fn open_pair_window(app: &AppHandle, base: &str, id: &str) {
+    let Ok(url) = format!("{base}ui/pair-dialog?id={id}").parse() else { return };
+    let built = WebviewWindowBuilder::new(app, format!("pair-{id}"), WebviewUrl::External(url))
+        .title("Ender Backup")
+        .inner_size(440.0, 210.0)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .always_on_top(true)
+        .center()
+        .focused(true)
+        .build();
+    if let Ok(w) = built {
+        let _ = w.set_focus();
+    }
+}
 
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -118,7 +190,7 @@ fn stop_server(app: &AppHandle) {
 }
 
 fn start_server(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let (mut events, child) = app.shell().sidecar("photo-backup")?.args(["serve", "-desktop"]).spawn()?;
+    let (mut events, child) = app.shell().sidecar("ender-backup")?.args(["serve", "-desktop"]).spawn()?;
     app.state::<Server>().0.lock().unwrap().replace(child);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -128,7 +200,8 @@ fn start_server(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             match event {
                 CommandEvent::Stdout(bytes) => {
                     for line in String::from_utf8_lossy(&bytes).lines() {
-                        if let Some(url) = line.trim().strip_prefix("PHOTO_BACKUP_URL=") {
+                        if let Some(url) = line.trim().strip_prefix("ENDER_BACKUP_URL=") {
+                            app.state::<ServerUrl>().0.lock().unwrap().replace(url.to_string());
                             if let (Some(w), Ok(url)) = (app.get_webview_window("main"), url.parse()) {
                                 let _ = w.navigate(url);
                                 opened = true;
@@ -167,6 +240,7 @@ fn main() {
         // At login Ender starts in the tray, without the window.
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .manage(Server(Mutex::new(None)))
+        .manage(ServerUrl(Mutex::new(None)))
         .setup(|app| {
             let handle = app.handle();
             let lang = language();
@@ -203,6 +277,7 @@ fn main() {
                 .build(app)?;
 
             translate_starting_page(handle, lang);
+            watch_pairing(handle.clone());
             if let Err(e) = start_server(handle) {
                 say(handle, &format!("{} {e}", tr(lang, "Couldn't start the backup server:")), true);
             }
@@ -212,8 +287,12 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window keeps Ender (and backups) running in the tray.
+            // Closing the window keeps Ender (and backups) running in the tray (pairing
+            // windows just close).
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" {
+                    return;
+                }
                 api.prevent_close();
                 let _ = window.hide();
             }

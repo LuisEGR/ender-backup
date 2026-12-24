@@ -76,7 +76,7 @@ func TestBonjourInstance(t *testing.T) {
 		"MacBook Air de Luis":         "MacBook Air de Luis",
 		"MacBook-Air-de-Luis-2.local": "MacBook-Air-de-Luis-2-local",
 		`a\b`:                         "a-b",
-		"":                            "photo-backup",
+		"":                            "ender-backup",
 	} {
 		if got := bonjourInstance(in); got != want {
 			t.Errorf("bonjourInstance(%q) = %q, want %q", in, got, want)

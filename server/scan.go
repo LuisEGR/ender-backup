@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS scanned (
 	seen     INTEGER NOT NULL  -- scan generation, to drop files that disappeared
 );
 CREATE INDEX IF NOT EXISTS scanned_name_size ON scanned (name, size);
-` + favoritesSchema + conversionsSchema + albumCopiesSchema
+` + favoritesSchema + favoriteLinksSchema + conversionsSchema + albumCopiesSchema
 
 // skipDir reports folders that never hold the user's photos: our own index, hidden
 // and system folders (.Spotlight-V100, .Trashes, $RECYCLE.BIN, …).
@@ -65,8 +65,8 @@ func (s *Store) ScanFolder(ctx context.Context, progress func(int)) (int, error)
 		}
 		name := de.Name()
 		if de.IsDir() {
-			if p != s.root && skipDir(name) {
-				return filepath.SkipDir
+			if p != s.root && (skipDir(name) || isFavoritesDir(name) && filepath.Dir(p) == filepath.Clean(s.root)) {
+				return filepath.SkipDir // the favorites folder only holds links to files indexed elsewhere
 			}
 			return nil
 		}

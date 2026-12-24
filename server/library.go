@@ -145,22 +145,46 @@ func (s *Store) LibrarySummary() (LibrarySummary, error) {
 	return sum, nil
 }
 
-// libraryCache keeps the summary for a few seconds: the settings page asks every 2 s.
+// libraryCache keeps each folder's summary for a few seconds: the settings page asks every 2 s.
 type libraryCache struct {
-	mu   sync.Mutex
-	root string
-	at   time.Time
-	val  LibrarySummary
+	mu      sync.Mutex
+	entries map[*Destination]libraryEntry
+}
+
+type libraryEntry struct {
+	at  time.Time
+	val LibrarySummary
 }
 
 func (c *libraryCache) get(d *Destination) LibrarySummary {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.root == d.root && time.Since(c.at) < 10*time.Second {
-		return c.val
+	e, ok := c.entries[d]
+	if ok && time.Since(e.at) < 10*time.Second {
+		return e.val
 	}
 	if v, err := d.store.LibrarySummary(); err == nil {
-		c.root, c.at, c.val = d.root, time.Now(), v
+		if c.entries == nil {
+			c.entries = map[*Destination]libraryEntry{}
+		}
+		for k, old := range c.entries { // folders no longer in use
+			if time.Since(old.at) > time.Minute {
+				delete(c.entries, k)
+			}
+		}
+		e = libraryEntry{time.Now(), v}
+		c.entries[d] = e
 	}
-	return c.val
+	return e.val
+}
+
+// add sums two folders' summaries.
+func (a LibrarySummary) add(b LibrarySummary) LibrarySummary {
+	m := func(x, y MediaCount) MediaCount {
+		return MediaCount{x.Count + y.Count, x.Bytes + y.Bytes, x.CopyBytes + y.CopyBytes}
+	}
+	c := func(x, y CopyCount) CopyCount {
+		return CopyCount{x.Count + y.Count, x.Before + y.Before, x.After + y.After, x.Removed + y.Removed}
+	}
+	return LibrarySummary{m(a.Photos, b.Photos), m(a.Videos, b.Videos), c(a.PhotoCopies, b.PhotoCopies), c(a.VideoCopies, b.VideoCopies)}
 }

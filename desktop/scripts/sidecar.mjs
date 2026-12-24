@@ -1,5 +1,5 @@
 // Builds the Go server (../server) for this machine and puts it where Tauri bundles it:
-// src-tauri/binaries/photo-backup-<target triple>[.exe] (Tauri's "sidecar" naming).
+// src-tauri/binaries/ender-backup-<target triple>[.exe] (Tauri's "sidecar" naming).
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -11,7 +11,7 @@ const triple = execFileSync("rustc", ["-vV"], { encoding: "utf8" })
 const ext = process.platform === "win32" ? ".exe" : "";
 const outDir = join(here, "..", "src-tauri", "binaries");
 mkdirSync(outDir, { recursive: true });
-const out = join(outDir, `photo-backup-${triple}${ext}`);
+const out = join(outDir, `ender-backup-${triple}${ext}`);
 
 // cgo on macOS for native Bonjour; plain builds elsewhere.
 const env = { ...process.env, CGO_ENABLED: process.platform === "darwin" ? "1" : "0" };

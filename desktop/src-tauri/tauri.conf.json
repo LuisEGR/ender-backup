@@ -35,11 +35,12 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/photo-backup"
+      "binaries/ender-backup"
     ],
     "windows": {
       "nsis": {
         "installerIcon": "icons/icon.ico",
+        "installerHooks": "installer/hooks.nsh",
         "headerImage": "installer/nsis-header.bmp",
         "sidebarImage": "installer/nsis-sidebar.bmp"
       },

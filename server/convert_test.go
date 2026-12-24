@@ -109,12 +109,12 @@ func TestConvertJPEGKeepsExifAndOrientation(t *testing.T) {
 	}
 }
 
-// With PHOTO_BACKUP_TEST_IMAGES set to a folder of real photos, converts each and checks
+// With ENDER_BACKUP_TEST_IMAGES set to a folder of real photos, converts each and checks
 // that date, GPS and camera survive.
 func TestConvertRealPhotos(t *testing.T) {
-	dir := os.Getenv("PHOTO_BACKUP_TEST_IMAGES")
+	dir := os.Getenv("ENDER_BACKUP_TEST_IMAGES")
 	if dir == "" {
-		t.Skip("set PHOTO_BACKUP_TEST_IMAGES to run")
+		t.Skip("set ENDER_BACKUP_TEST_IMAGES to run")
 	}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
@@ -369,9 +369,9 @@ func TestMain(m *testing.M) {
 }
 
 func TestHeifSize(t *testing.T) {
-	dir := os.Getenv("PHOTO_BACKUP_TEST_IMAGES")
+	dir := os.Getenv("ENDER_BACKUP_TEST_IMAGES")
 	if dir == "" {
-		t.Skip("set PHOTO_BACKUP_TEST_IMAGES to run")
+		t.Skip("set ENDER_BACKUP_TEST_IMAGES to run")
 	}
 	f, err := os.Open(filepath.Join(dir, "real.HEIC"))
 	if err != nil {

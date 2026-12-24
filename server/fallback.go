@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// When the chosen folder is on a drive that isn't connected, photo-backup saves to the
+// When the chosen folder is on a drive that isn't connected, ender-backup saves to the
 // default folder instead, says so, and switches back as soon as the drive is back. The
 // settings file keeps the drive's folder.
 
@@ -83,9 +83,11 @@ func (s *Server) fallbackState() (preferred, warning string) {
 	return s.preferredDest, s.destWarning
 }
 
-// watchPreferredDest switches back to the chosen folder once its drive is connected.
+// watchPreferredDest switches back to the chosen folder once its drive is connected (and
+// to phones' own folders, see devicedest.go).
 func (s *Server) watchPreferredDest(every time.Duration) {
 	for range time.Tick(every) {
+		s.retryPendingDevices()
 		preferred, _ := s.fallbackState()
 		if preferred == "" || mountMissing(preferred) {
 			continue

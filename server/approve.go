@@ -39,7 +39,7 @@ func runApprove(args []string) error {
 		}
 		resp, err := client.Get(base + "/ui/state")
 		if err != nil {
-			return fmt.Errorf("no photo-backup server running on port %d (%v)", *port, err)
+			return fmt.Errorf("no ender-backup server running on port %d (%v)", *port, err)
 		}
 		err = json.NewDecoder(resp.Body).Decode(&state)
 		resp.Body.Close()

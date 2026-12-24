@@ -100,9 +100,12 @@ func (s *Store) relocate(rel, dir string) (string, error) {
 	for _, q := range []string{
 		`UPDATE files SET rel_path = ? WHERE rel_path = ?`,
 		`UPDATE OR REPLACE favorites SET rel_path = ? WHERE rel_path = ?`,
+		`UPDATE OR REPLACE favorite_links SET rel_path = ? WHERE rel_path = ?`,
 		`UPDATE OR REPLACE scanned SET rel_path = ? WHERE rel_path = ?`,
 		`UPDATE OR REPLACE conversions SET src_rel = ? WHERE src_rel = ?`,
 		`UPDATE album_copies SET src_rel = ? WHERE src_rel = ?`,
+		`UPDATE OR REPLACE album_copies SET rel_path = ? WHERE rel_path = ?`,
+		`UPDATE OR REPLACE phone_items SET rel_path = ? WHERE rel_path = ?`,
 	} {
 		if _, err := s.db.Exec(q, newRel, rel); err != nil {
 			return "", err
@@ -282,12 +285,9 @@ func (s *Server) syncAlbums(d *Destination, deviceID, deviceName string, paths, 
 	if !s.albumFolders.Load() || albums == nil || len(paths) == 0 {
 		return
 	}
-	base := ""
-	if s.deviceFolders.Load() {
-		var err error
-		if base, err = d.store.DeviceFolder(deviceID, deviceName); err != nil {
-			return
-		}
+	base, err := s.phoneSubfolder(d, deviceID, deviceName)
+	if err != nil {
+		return
 	}
 	moved, copied, err := d.store.syncAlbums(paths, base, albums)
 	switch {
